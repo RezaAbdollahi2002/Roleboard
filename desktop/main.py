@@ -97,10 +97,11 @@ async def privacy(request: Request, call_next):
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Permissions-Policy"] = "camera=(self), microphone=(self)"
     response.headers["Cache-Control"] = "no-store"
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-        "img-src 'self' data:; worker-src 'self' blob:; connect-src 'self'; "
+        "img-src 'self' data:; worker-src 'self' blob:; connect-src 'self' https://openrouter.ai; media-src 'self' blob:; "
         "frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'none'"
     )
     return response
@@ -158,6 +159,58 @@ async def interview(body: InterviewRequest, request: Request):
             return {"reply": result.json()["message"]["content"][:2000]}
     except (httpx.HTTPError, KeyError, ValueError, TypeError):
         raise HTTPException(status_code=503, detail="Local interview model unavailable.") from None
+
+
+class AssistantRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    model: str = Field(min_length=1, max_length=180)
+    prompt: str = Field(min_length=1, max_length=50000)
+
+
+async def installed(client: httpx.AsyncClient) -> list[str]:
+    """List explicit, locally installed Ollama weights. Never pull a model."""
+    response = await client.get("http://127.0.0.1:11434/api/tags", timeout=4)
+    response.raise_for_status()
+    result = []
+    for item in response.json()["models"]:
+        name = item["name"]
+        if (isinstance(name, str) and 0 < len(name) <= 180
+                and not any(x in name.lower() for x in (":cloud", "-cloud", "ollama.com/"))
+                and not item.get("remote_model") and not item.get("remote_host")):
+            result.append(name)
+    return sorted(result)
+
+
+@app.get("/api/local-models")
+async def local_models():
+    try:
+        async with httpx.AsyncClient(trust_env=False) as client:
+            return {"models": await installed(client)}
+    except (httpx.HTTPError, KeyError, ValueError, TypeError):
+        raise HTTPException(503, "Start Ollama and try again.") from None
+
+
+@app.post("/api/assist")
+async def assist(body: AssistantRequest, request: Request):
+    if not request.headers.get("origin"):
+        raise HTTPException(403, "A browser origin is required.")
+    try:
+        async with interview_slots, httpx.AsyncClient(trust_env=False, timeout=35) as client:
+            if body.model not in await installed(client):
+                raise HTTPException(400, "Select an installed local model.")
+            response = await client.post(
+                "http://127.0.0.1:11434/api/chat",
+                json={
+                    "model": body.model,
+                    "stream": False,
+                    "options": {"num_predict": 650},
+                    "messages": [{"role": "user", "content": body.prompt}],
+                },
+            )
+            response.raise_for_status()
+            return {"reply": response.json()["message"]["content"][:3900]}
+    except (httpx.HTTPError, KeyError, ValueError, TypeError):
+        raise HTTPException(503, "Local model unavailable.") from None
 
 
 @app.get("/pdf.{name}.mjs")
