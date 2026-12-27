@@ -26,7 +26,12 @@ for (const f of readdirSync('web')) {
 for (const base of ['pdf.min.mjs', 'pdf.worker.min.mjs'])
   files['/' + base] = [types.mjs, read(join(pdf, 'build', base), 'utf8')];
 files['/pdf-license.txt'] = ['text/plain', read(join(pdf, 'LICENSE'), 'utf8')];
-const template = read('worker/index.js', 'utf8');
+// Inline our dependency-free shared search rules into a single Worker ES module.
+const rules = read('web/engine.js', 'utf8').replace(/^export /gm, '');
+const template = read('worker/index.js', 'utf8').replace(
+  /import\s*\{([^}]+)\}\s*from '\.\.\/web\/engine\.js';/,
+  (_, names) => 'const {' + names + '}=(()=>{' + rules + ';return {' + names + '}})();',
+);
 mkdir('dist/server', { recursive: true });
 mkdir('dist/.openai', { recursive: true });
 write(

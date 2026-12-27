@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 const { default: app } = await import('../dist/server/index.js');
 const db = new DatabaseSync(':memory:');
 db.exec(readFileSync('drizzle/0000_status.sql', 'utf8'));
+db.exec(readFileSync('drizzle/0001_searches.sql', 'utf8'));
 const DB = {
   prepare(sql) {
     const st = db.prepare(sql);
