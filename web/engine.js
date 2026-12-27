@@ -333,6 +333,7 @@ export function normalize(source, board, data, decode = (s) => s) {
       max: max || null,
       currency: comp.currency || comp.currencyCode || pay?.currency_type || '',
       description: content.slice(0, 45000),
+      ...(content.length > 45000 ? { excerpt: true } : {}),
       published: raw.publishedAt || raw.first_published || null,
       postingId: String(raw.id || ''),
       level: String(raw.level || '').slice(0, 100),
@@ -453,7 +454,7 @@ export const levels = [
   'Unspecified',
 ];
 export function levelOf(job) {
-  for (const text of [job.level, job.title]) {
+  for (const text of [job.title, job.level]) {
     if (!text) continue;
     if (/\b(intern(ship)?|co[- ]?op|student placement)\b/i.test(text)) return levels[0];
     if (/\b(vp|head of|director|vice president|chief)\b/i.test(text)) return levels[6];

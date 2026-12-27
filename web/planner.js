@@ -1,4 +1,4 @@
-import { tailoredMatch, filterIssues, nextRun, keyOf, requirements, levelOf } from './engine.js';
+import { pool, tailoredMatch, filterIssues, nextRun, keyOf, requirements, levelOf } from './engine.js';
 const el = (id) => document.getElementById(id),
   days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const format = (t, zone) =>
@@ -34,7 +34,8 @@ export function createPlanner({
     loading = false;
   const btn = (action, label, id = '', cls = 'btn small') =>
     `<button class="${cls}" data-plan="${action}" data-key="${esc(id)}">${label}</button>`;
-  async function call(method = 'GET', payload) {
+  let displayed = null;
+  async function call(method = 'GET', payload, query = '') {
     let token = localStorage.getItem(deviceKey);
     if (!token && method === 'PUT') {
       token = Array.from(crypto.getRandomValues(new Uint8Array(32)), (n) =>
@@ -43,7 +44,7 @@ export function createPlanner({
       localStorage.setItem(deviceKey, token);
     }
     if (!token) return [];
-    const res = await fetch('/api/cloud', {
+    const res = await fetch('/api/cloud' + query, {
       method,
       cache: 'no-store',
       headers: { 'Content-Type': 'application/json', 'X-Roleboard-Device': token },
@@ -141,23 +142,62 @@ export function createPlanner({
     );
   }
 
-  function results({ result: r, id }) {
-    const matches = r.jobs
-      .map((j, i) => {
-        const scored = tailoredMatch(j, live.profile);
-        const flags = filterIssues(j, entries.find((x) => x.id === id).config.prefs);
-        const category =
-          scored.score === null
-            ? 'Unscored'
-            : flags.check.length || flags.hard.length
-              ? 'Review'
-              : scored.group;
-        return { j, i, category, score: scored.score };
-      })
-      .sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
+  async function results({ result: r, id, config }) {
     modal(
       'Scheduled matches',
-      `<p>${r.count} matches from ${r.scanned} public jobs. ${r.count > 30 ? 'Showing the top 30 by preference checks and recency.' : ''} ${live.profile.resume ? 'Tailored and scored locally against your verified résumé.' : 'Save your résumé to score these results locally.'}</p><label>Match category${select('cloudFilter', [['', 'All categories'], ...Object.entries(groupNames)], '', 'Match category')}</label>
+      '<p id="scoreProgress" role="status">Loading public listings…</p>',
+      act('close', 'Cancel'),
+    );
+    const node = el('scoreProgress');
+    const active = () => dialog.open && node === el('scoreProgress');
+    if (!r.jobs) {
+      const batches = new Array(r.pages);
+      const pending = await pool(
+        Array.from({ length: r.pages }, (_, page) => async () => {
+          if (active())
+            batches[page] = await call(
+              'GET',
+              undefined,
+              '?' + new URLSearchParams({ id, at: r.at, page }),
+            );
+        }),
+        3,
+      );
+      if (!active()) return;
+      const failure = pending.find((item) => item.error);
+      if (failure) {
+        node.textContent = 'Unable to load this set of results.';
+        throw Error(failure.error);
+      }
+      const jobs = batches.flat();
+      if (jobs.length !== r.count) throw Error('Some listings were unavailable. Refresh and try again.');
+      r.jobs = jobs;
+    }
+    const matches = [];
+    const score = (j, i) => {
+      const scored = tailoredMatch(j, live.profile);
+      const flags = filterIssues(j, config.prefs);
+      const category =
+        scored.score === null
+          ? 'Unscored'
+          : flags.check.length || flags.hard.length
+            ? 'Review'
+            : scored.group;
+      return { j, i, category, score: scored.score };
+    };
+    for (let i = 0; i < r.jobs.length; i += 12) {
+      if (!active()) return;
+      node.textContent =
+        'Scoring on this device · ' + Math.min(i + 12, r.jobs.length) + ' of ' + r.jobs.length;
+      for (let n = i; n < Math.min(i + 12, r.jobs.length); n++) matches.push(score(r.jobs[n], n));
+      if (i + 12 < r.jobs.length) await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    if (!active()) return;
+    displayed = { id, r };
+    matches.sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
+    modal(
+      'Scheduled matches',
+      `<p>${r.count} matches from ${r.scanned} public jobs. ${r.jobs.length < r.count ? 'Older snapshot. Run again to load every match.' : ''} ${live.profile.resume ? 'Tailored and scored locally against your verified résumé.' : 'Save your résumé to score these results locally.'}</p><label>Match category${select('cloudFilter', [['', 'All categories'], ...Object.entries(groupNames)], '', 'Match category')}</label>
    ${matches.map(({ j, i, category, score }) => `<label data-category="${category}" class="detailrow"><input name="pickMatch" type="checkbox" value="${i}"><span class="flex"><b>${esc(j.title)}</b> <small>${score == null ? '' : score + '% · '}${groupNames[category]}</small><p>${esc(j.company)} · ${esc(j.location)} · ${levelOf(j)}</p><small>${esc([j.source, ...j.checks, j.excerpt ? 'Description excerpt · check full posting' : ''].filter(Boolean).join(' · '))}</small></span></label>`).join('') || '<p>Try more sources or different levels.</p>'}`,
       act('close', 'Close') + (r.jobs.length ? btn('import', 'Save selected', id, 'btn primary') : ''),
       true,
@@ -174,11 +214,13 @@ export function createPlanner({
     if (action === 'refresh') return refresh();
     if (action === 'results') return results(row);
     if (action === 'import') {
+      if (!displayed || displayed.id !== id || displayed.r.at !== row?.result.at)
+        throw Error('The results changed. Reopen this search to use the latest matches.');
       const chosen = checked('pickMatch');
       if (!chosen.length) throw Error('Choose a posting to save.');
       let count = 0;
       for (const i of chosen) {
-        const { checks, ...j } = row.result.jobs[+i];
+        const { checks, ...j } = displayed.r.jobs[+i];
         const existing = live.jobs.find((k) => keyOf(k) === keyOf(j));
         if (existing) {
           if (!existing.stage) {
