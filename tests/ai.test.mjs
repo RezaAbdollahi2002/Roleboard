@@ -333,3 +333,57 @@ test('Separate speech preferences keep chat consent from switching interview cap
   resetSpeech();
   assert.match(speechOptions(ai, 'chatVoice'), /value="local" selected/);
 });
+test('Optional cloud playback uses the visitor account and sends only the phrase to read', async (t) => {
+  const c = makeConnection(),
+    signal = new AbortController().signal;
+  await assert.rejects(c.readAloud('Test', signal), /Connect OpenRouter/);
+  c.set('router', 'test/one', 'fixture');
+  t.mock.method(globalThis, 'fetch', async (url, { headers, body }) => {
+    assert.equal(url, 'https://openrouter.ai/api/v1/audio/speech');
+    assert.equal(headers.Authorization, 'Bearer fixture');
+    const data = JSON.parse(body);
+    assert.deepEqual(Object.keys(data).sort(), ['input', 'model', 'response_format', 'voice']);
+    assert.equal(data.input, 'Hello');
+    assert.equal(data.response_format, 'mp3');
+    return new Response(new Uint8Array([1, 2, 3]), { headers: { 'Content-Type': 'audio/mpeg' } });
+  });
+  const clip = await c.readAloud('Hello', signal);
+  assert.equal(clip.type, 'audio/mpeg');
+  assert.equal(clip.size, 3);
+});
+test('Missing local voices do not trigger a paid request. Stopping optional playback cancels pending audio.', async (t) => {
+  const { bindSpeech, speechOptions, resetSpeech } = await import('../web/voice.js');
+  resetSpeech();
+  t.after(resetSpeech);
+  const nodes = {};
+  inject(t, globalThis, 'document', { getElementById: (id) => (nodes[id] ??= {}) });
+  inject(t, globalThis, 'speechSynthesis', { getVoices: () => [], speak: assert.fail });
+  inject(t, globalThis, 'SpeechSynthesisUtterance', class {});
+  let count = 0,
+    signal,
+    resolve,
+    notice;
+  const conn = {
+    state: () => ({ provider: 'router' }),
+    readAloud: async (_, s) => {
+      count++;
+      signal = s;
+      return new Promise((done) => (resolve = done));
+    },
+  };
+  const voice = createVoice(conn);
+  const events = { start: assert.fail, end: assert.fail, error: (m) => (notice = m) };
+  await voice.speak('hello', events);
+  assert.match(notice, /No local English voice/);
+  assert.equal(count, 0);
+  bindSpeech('setupVoice');
+  nodes.setupVoiceOut.value = 'router';
+  nodes.setupVoiceOut.onchange();
+  assert.match(speechOptions(conn, 'chatVoice'), /value="local" selected>On this device/);
+  const playing = voice.speak('test', events);
+  assert.equal(count, 1);
+  voice.cancel();
+  assert.ok(signal.aborted);
+  resolve(new Blob(['x']));
+  await playing;
+});
