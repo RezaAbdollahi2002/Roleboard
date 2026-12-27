@@ -1,0 +1,23 @@
+{
+  "name": "roleboard",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Local-first job matching and supervised application preparation",
+  "engines": {
+    "node": ">=22.15"
+  },
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "node scripts/build.mjs",
+    "validate": "node scripts/validate-artifact.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "format": "prettier --write web/*.js web/style.css web/index.html scripts/*.mjs tests/*.mjs worker/*.js"
+  },
+  "dependencies": {
+    "pdfjs-dist": "5.6.205"
+  },
+  "devDependencies": {
+    "prettier": "3.6.2"
+  }
+}

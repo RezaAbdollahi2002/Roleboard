@@ -1,0 +1,17 @@
+dist/
+site.tar.gz
+node_modules/
+__pycache__/
+*.pyc
+*.db*
+*.sqlite*
+.env*
+.venv/
+.private/
+*.pdf
+*.docx
+*.csv
+*.zip
+uploads/
+outputs/
+.DS_Store
