@@ -223,6 +223,25 @@ async function cloud(req, env, url) {
   if (!db) return json({ error: 'Cloud scheduling is available on the hosted website.' }, 503);
   if (!owner) return json({ error: 'Missing device key.' }, 401);
   if (req.method === 'GET') {
+    if (url.searchParams.has('id')) {
+      const q = url.searchParams;
+      const [page] = await rows(
+        db,
+        'SELECT jobs FROM cloud_result_pages WHERE owner=? AND schedule=? AND run_at=? AND page=?',
+        owner,
+        q.get('id'),
+        Number(q.get('at')),
+        Number(q.get('page')),
+      );
+      if (!page) return json({ error: 'Results changed. Refresh your schedule and try again.' }, 404);
+      return new Response(page.jobs, {
+        headers: {
+          'Content-Type': 'application/json',
+          'Cache-Control': 'private, no-store',
+          'X-Content-Type-Options': 'nosniff',
+        },
+      });
+    }
     const list = await rows(
       db,
       'SELECT * FROM cloud_searches WHERE owner=? ORDER BY updated DESC LIMIT 8',
@@ -271,12 +290,17 @@ async function cloud(req, env, url) {
     return json({ error: 'This device already has eight schedules.' }, 409);
   const cfg = JSON.stringify(body.config),
     due = nextRun(body.config, now);
-  await db
+  const write = db
     .prepare(
       'INSERT INTO cloud_searches(owner,id,config,due,enabled,updated) VALUES(?,?,?,?,?,?) ON CONFLICT(owner,id) DO UPDATE SET config=excluded.config,due=excluded.due,enabled=excluded.enabled,updated=excluded.updated,lease=0,result=CASE WHEN cloud_searches.config=excluded.config THEN cloud_searches.result ELSE ? END',
     )
-    .bind(owner, id, cfg, due, Number(body.enabled), now, '{}')
-    .run();
+    .bind(owner, id, cfg, due, Number(body.enabled), now, '{}');
+  if (existing && existing.config !== cfg)
+    await db.batch([
+      write,
+      db.prepare('DELETE FROM cloud_result_pages WHERE owner=? AND schedule=?').bind(owner, id),
+    ]);
+  else await write.run();
   return json({ due });
 }
 async function runSearch(db, row, manual = false) {
@@ -315,14 +339,12 @@ async function runSearch(db, row, manual = false) {
           const flags = filterIssues(j, p);
           if (flags.hard.length) continue;
           const key = keyOf(j);
-          const cut = j.description.length > 6000;
           results.set(key, {
             ...j,
             title: j.title.slice(0, 200),
             company: j.company.slice(0, 160),
             location: j.location.slice(0, 180),
-            description: j.description.slice(0, 6000),
-            excerpt: cut,
+            description: j.description,
             checks: flags.check,
           });
         }
@@ -332,21 +354,59 @@ async function runSearch(db, row, manual = false) {
     }
   }
   await Promise.all(Array.from({ length: 3 }, work));
-  const jobs = [...results.values()]
-    .sort(
-      (a, b) =>
-        a.checks.length - b.checks.length ||
-        (Date.parse(b.published) || 0) - (Date.parse(a.published) || 0),
-    )
-    .slice(0, 30);
-  const result = JSON.stringify({ at: now, manual, scanned, count: results.size, failures, jobs });
+  const jobs = [...results.values()].sort(
+    (a, b) =>
+      a.checks.length - b.checks.length ||
+      (Date.parse(b.published) || 0) - (Date.parse(a.published) || 0),
+  );
+  // Split by actual encoded byte length, preserving each complete normalized listing.
+  // Readers request a specific run, so an update can never mix two result sets.
+  const pages = [],
+    encoder = new TextEncoder();
+  let items = [],
+    size = 2;
+  for (const job of jobs) {
+    const encoded = JSON.stringify(job),
+      bytes = encoder.encode(encoded).length + 1;
+    if (items.length && size + bytes > 420000) {
+      pages.push('[' + items.join(',') + ']');
+      items = [];
+      size = 2;
+    }
+    items.push(encoded);
+    size += bytes;
+  }
+  if (items.length) pages.push('[' + items.join(',') + ']');
+  const result = JSON.stringify({
+    at: now,
+    manual,
+    scanned,
+    count: results.size,
+    failures,
+    pages: pages.length,
+  });
   const due = manual && row.due > now ? row.due : nextRun(cfg, now);
-  await db
-    .prepare(
-      'UPDATE cloud_searches SET result=?,due=?,lease=0,updated=? WHERE owner=? AND id=? AND lease=?',
-    )
-    .bind(result, due, Date.now(), row.owner, row.id, lease)
-    .run();
+  // Every statement depends on the lease. An edit or deletion cancels stale work.
+  const locked = 'EXISTS(SELECT 1 FROM cloud_searches WHERE owner=? AND id=? AND lease=?)';
+  const lock = [row.owner, row.id, lease];
+  await db.batch([
+    db
+      .prepare('DELETE FROM cloud_result_pages WHERE owner=? AND schedule=? AND ' + locked)
+      .bind(row.owner, row.id, ...lock),
+    ...pages.map((page, i) =>
+      db
+        .prepare(
+          'INSERT INTO cloud_result_pages(owner,schedule,run_at,page,jobs) SELECT ?,?,?,?,? WHERE ' +
+            locked,
+        )
+        .bind(row.owner, row.id, now, i, page, ...lock),
+    ),
+    db
+      .prepare(
+        'UPDATE cloud_searches SET result=?,due=?,lease=0,updated=? WHERE owner=? AND id=? AND lease=?',
+      )
+      .bind(result, due, Date.now(), ...lock),
+  ]);
   return true;
 }
 // The timer can wake due jobs but cannot read results, list schedules or write preferences.
