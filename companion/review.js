@@ -1,6 +1,6 @@
 import { destination, fillContacts, runBatch } from './agent.js';
 const el = (id) => document.getElementById(id);
-const keys = ['full', 'first', 'last', 'email', 'phone'];
+const keys = ['full', 'first', 'last', 'email', 'phone', 'portfolio', 'city'];
 const source = Number(new URL(location.href).searchParams.get('source'));
 let snapshot,
   stopped = false;
@@ -33,8 +33,21 @@ async function show() {
     status.setAttribute('role', 'status');
     label.append(chosen, ' ' + item.company + ' · ' + item.title);
     row.append(label, url || 'Unsupported link. Open this job manually.', status);
+    const resume = document.createElement('input');
+    resume.type = 'checkbox';
+    resume.disabled = !url || !item.draft;
+    const opt = document.createElement('label');
+    opt.append(resume, ' Also fill a matching résumé text box with this approved copy');
+    const preview = document.createElement('details'),
+      summary = document.createElement('summary'),
+      body = document.createElement('p');
+    summary.textContent = 'Review the approved résumé';
+    body.style.whiteSpace = 'pre-line';
+    body.textContent = item.draft || 'Unavailable';
+    preview.append(summary, body);
+    row.append(opt, preview);
     el('jobs').append(row);
-    cards.push({ url, status, chosen });
+    cards.push({ url, status, chosen, id: item.id, resume, draft: item.draft });
   }
   for (const k of keys) el(k).value = String(contact[k] || '').slice(0, el(k).maxLength);
   el('controls').hidden = false;
@@ -47,6 +60,22 @@ el('stop').onclick = () => {
   stopped = true;
   el('result').textContent = 'Stopping pending work. Existing entries remain visible on employer pages.';
 };
+// Status goes only to the original still-authorized review dialog.
+async function report(task, phase) {
+  const { run } = JSON.parse(snapshot);
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId: source },
+      args: [{ run, id: task.id, phase, text: task.status.textContent }],
+      func: (update) => {
+        const node = document.querySelector('dialog[open] [data-roleboard-approved]');
+        if (!node || JSON.parse(node.dataset.roleboardApproved).run !== update.run) return;
+        node.dataset.progress = JSON.stringify(update);
+        document.dispatchEvent(new Event('roleboard-progress'));
+      },
+    });
+  } catch {}
+}
 async function run(task, i, count, values) {
   const { status, url } = task;
   if (stopped) return;
@@ -56,6 +85,7 @@ async function run(task, i, count, values) {
     height = Math.floor(screen.availHeight / rows);
   try {
     status.textContent = 'Opening posting…';
+    await report(task, 'opening');
     const win = await chrome.windows.create({
       url,
       focused: false,
@@ -86,9 +116,10 @@ async function run(task, i, count, values) {
           const [answer] = await chrome.scripting.executeScript({
             target: { tabId: id, documentIds: [probe.documentId] },
             func: fillContacts,
-            args: [url, values],
+            args: [url, { ...values, resume: task.sendResume ? task.draft : '' }],
           });
           const { filled, reason } = answer.result;
+          task.checked = true;
           status.textContent = (filled.length ? 'Filled ' + filled.join(', ') + '. ' : '') + reason;
           return;
         }
@@ -98,13 +129,21 @@ async function run(task, i, count, values) {
     status.textContent = 'Form not detected in time. Continue manually.';
   } catch {
     status.textContent = 'Stopped. Check the page, permissions and selection, then continue manually.';
+  } finally {
+    await report(task, task.checked ? 'review' : 'stopped');
   }
 }
 el('launch').onclick = async () => {
   const selected = cards.filter((c) => c.chosen.checked && c.url);
+  for (const t of selected) t.sendResume = t.resume.checked;
   const values = Object.fromEntries(keys.map((k) => [k, el(k).value.trim()]));
   const out = el('result');
-  if (!selected.length || !Object.values(values).some(Boolean) || !el('email').checkValidity()) {
+  if (
+    !selected.length ||
+    (!Object.values(values).some(Boolean) && !selected.some((t) => t.sendResume)) ||
+    !el('email').checkValidity() ||
+    !el('portfolio').checkValidity()
+  ) {
     out.textContent = 'Choose a supported job and at least one valid field.';
     return;
   }

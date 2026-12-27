@@ -31,9 +31,27 @@ export function fillContacts(url, values) {
     ['first', ['first_name', 'first-name', 'firstName'], /^first name$/i, ['text']],
     ['last', ['last_name', 'last-name', 'lastName'], /^last name$/i, ['text']],
     ['email', ['email', 'email_address'], /^(?:email|email address|e-mail)$/i, ['email', 'text']],
+    [
+      'portfolio',
+      ['portfolio', 'urls[Portfolio]', 'personal_website', 'website'],
+      /^(?:portfolio|personal website|portfolio url|website)$/i,
+      ['text', 'url'],
+    ],
+    [
+      'city',
+      ['city', 'location', 'current_location', 'location_name'],
+      /^(?:city|current location|location|location \(city\))$/i,
+      ['text'],
+    ],
+    [
+      'resume',
+      ['resume_text', 'resumeText', 'resume', 'resume-text'],
+      /^(?:paste (?:your )?)?r[eé]sum[eé](?: text)?$/i,
+      ['textarea'],
+    ],
     ['phone', ['phone', 'phone_number'], /^(?:phone|phone number|mobile phone)$/i, ['tel', 'text']],
   ];
-  const fields = Array.from(document.querySelectorAll('input'));
+  const fields = Array.from(document.querySelectorAll('input,textarea'));
   const filled = [];
   for (const [key, names, label, types] of whitelist) {
     const v = values[key];
@@ -73,7 +91,10 @@ export function fillContacts(url, values) {
     if (possible.length !== 1) continue;
     const el = possible[0];
     if (!el.isConnected || !samePage()) break;
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, v);
+    Object.getOwnPropertyDescriptor(
+      key === 'resume' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype,
+      'value',
+    ).set.call(el, v);
     el.dispatchEvent(new Event('input', { bubbles: true }));
     if (el.value === v) filled.push(key);
   }
@@ -81,7 +102,7 @@ export function fillContacts(url, values) {
     filled,
     reason: filled.length
       ? 'Verify each entry. Complete remaining fields yourself.'
-      : 'No safe empty contact fields found. Continue manually.',
+      : 'No safe empty fields found. Continue manually.',
   };
 }
 
