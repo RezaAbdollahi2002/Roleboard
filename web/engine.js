@@ -143,8 +143,8 @@ export function rank(job, profile) {
   return { rows, score, before, draft, gaps, group, block };
 }
 // Keep the original chronology and facts. Move relevant bullets only within contiguous lists.
-export function tailor(job, profile) {
-  const r = rank({ ...job, draft: null }, profile);
+export function tailor(job, profile, original) {
+  const r = original || rank({ ...job, draft: null }, profile);
   const strength = (line) =>
     r.rows.reduce((n, e) => n + (expression(e.key).test(line) ? e.weight : 0), 0);
   const lines = profile.resume.trim().split('\n');
@@ -210,6 +210,10 @@ export function duplicate(existing, job) {
 export function filterIssues(j, p) {
   const hard = [],
     check = [];
+  if (p.levels?.length && !p.levels.includes(levelOf(j))) {
+    if (levelOf(j) === 'Unspecified') check.push('Confirm experience level');
+    else hard.push('Experience level differs');
+  }
   if (p.min) {
     if (j.max == null || !j.min || j.currency !== 'USD') check.push('Confirm annual USD salary');
     else if (j.max < p.min) hard.push('Below salary floor');
@@ -232,6 +236,12 @@ export function filterIssues(j, p) {
   return { hard, check };
 }
 export function wanted(j, p) {
+  if (
+    p.levels?.length &&
+    !p.levels.includes(levelOf(j)) &&
+    !(p.keepUnknown && levelOf(j) === 'Unspecified')
+  )
+    return false;
   const keywords = (p.keywords || '')
     .split(',')
     .map((s) => s.toLowerCase().trim())
@@ -255,7 +265,27 @@ export function salary(j) {
 export function normalize(source, board, data, decode = (s) => s) {
   const list = Array.isArray(data) ? data : data.jobs || [];
   const jobs = [];
-  for (const raw of list) {
+  for (let raw of list) {
+    if (source === 'Jobicy') {
+      if (raw.expiryDate && Date.parse(raw.expiryDate) < Date.now()) continue;
+      raw = {
+        id: raw.id,
+        title: decode(raw.jobTitle || ''),
+        company_name: decode(raw.companyName || ''),
+        jobUrl: raw.url,
+        description: raw.jobDescription || raw.jobExcerpt,
+        location: raw.jobGeo,
+        workplaceType: 'remote',
+        level: raw.jobLevel,
+        publishedAt: raw.pubDate,
+        salaryRange: {
+          interval: raw.salaryPeriod === 'yearly' ? 'per-year' : '',
+          min: raw.salaryMin,
+          max: raw.salaryMax,
+          currency: raw.salaryCurrency,
+        },
+      };
+    }
     if (raw.isListed === false || raw.internal_job_id === null) continue;
     const link = safeUrl(raw.absolute_url || raw.jobUrl || raw.hostedUrl || raw.applyUrl);
     const title = String(raw.title || raw.text || '').trim();
@@ -305,6 +335,7 @@ export function normalize(source, board, data, decode = (s) => s) {
       description: content.slice(0, 45000),
       published: raw.publishedAt || raw.first_published || null,
       postingId: String(raw.id || ''),
+      level: String(raw.level || '').slice(0, 100),
     });
   }
   return jobs;
@@ -410,4 +441,160 @@ export function findPosting(p, data) {
       j.url === p.url
     );
   });
+}
+export const levels = [
+  'Internship',
+  'Entry level',
+  'Mid-level',
+  'Senior',
+  'Staff / Lead',
+  'Manager',
+  'Director / VP',
+  'Unspecified',
+];
+export function levelOf(job) {
+  for (const text of [job.level, job.title]) {
+    if (!text) continue;
+    if (/\b(intern(ship)?|co[- ]?op|student placement)\b/i.test(text)) return levels[0];
+    if (/\b(vp|head of|director|vice president|chief)\b/i.test(text)) return levels[6];
+    if (/\b(manager|mgr)\b/i.test(text)) return levels[5];
+    if (/\b(staff|principal|lead|distinguished)\b/i.test(text)) return levels[4];
+    if (/\b(senior|sr|iii)\b/i.test(text)) return levels[3];
+    if (
+      /\b(junior|jr|associate|early[- ]career|entry([- ]level)?|new[- ]grad(uate)?|graduate|trainee|engineer i|swe i)\b/i.test(
+        text,
+      )
+    )
+      return levels[1];
+    if (/\b(mid([- ](level|career))?|intermediate|ii)\b/i.test(text)) return levels[2];
+  }
+  return levels[7];
+}
+
+// Use calendar days in the requested IANA zone. A missing spring-forward minute
+// shifts forward by the daylight savings gap. A repeated fall-back hour runs only once.
+export function nextRun({ days, time, zone }, from = Date.now(), skipToday = false) {
+  const fmt = new Intl.DateTimeFormat('en-CA', {
+    timeZone: zone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  });
+  function parts(ms) {
+    return Object.fromEntries(fmt.formatToParts(ms).map((p) => [p.type, p.value]));
+  }
+  const here = parts(from);
+  const date = Date.UTC(+here.year, +here.month - 1, +here.day);
+  const [hour, minute] = time.split(':').map(Number);
+  for (let delta = skipToday ? 1 : 0; delta <= 7; delta++) {
+    const d = date + delta * 86400000;
+    if (!days.includes(new Date(d).getUTCDay())) continue;
+    const target = d + hour * 3600000 + minute * 60000;
+    let instant = target;
+    const candidates = [];
+    for (let n = 0; n < 4; n++) {
+      const shown = parts(instant);
+      const local = Date.UTC(+shown.year, +shown.month - 1, +shown.day, +shown.hour, +shown.minute);
+      if (target === local) break;
+      candidates.push(instant);
+      instant += target - local;
+      if (candidates.includes(instant)) {
+        instant = Math.max(instant, ...candidates.slice(-1));
+        break;
+      }
+    }
+    if (instant > from) return instant;
+  }
+  throw Error('Choose at least one day.');
+}
+export function criteriaValid(c) {
+  const exact = (obj, names) =>
+    obj &&
+    typeof obj === 'object' &&
+    !Array.isArray(obj) &&
+    Object.keys(obj).every((k) => names.includes(k));
+  const text = (s, n) => typeof s === 'string' && s.length <= n;
+  const set = (a, values) =>
+    Array.isArray(a) &&
+    a.length <= values.length &&
+    new Set(a).size === a.length &&
+    a.every((k) => values.includes(k));
+  const sources = ['Greenhouse', 'Ashby', 'Lever', 'Jobicy'];
+  if (
+    !exact(c, ['name', 'zone', 'days', 'time', 'prefs']) ||
+    !text(c.name, 65) ||
+    !c.name.trim() ||
+    !text(c.zone, 85) ||
+    !text(c.time, 5) ||
+    !/^([01]\d|2[0-3]):[0-5]\d$/.test(c.time) ||
+    !set(c.days, [0, 1, 2, 3, 4, 5, 6]) ||
+    !c.days.length
+  )
+    return false;
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: c.zone });
+  } catch {
+    return false;
+  }
+  const p = c.prefs;
+  if (
+    !exact(p, [
+      'tracks',
+      'levels',
+      'modes',
+      'min',
+      'keywords',
+      'exclude',
+      'location',
+      'sources',
+      'boards',
+      'keepUnknown',
+    ]) ||
+    !set(p.tracks, Object.keys(tracks)) ||
+    !set(p.levels, levels) ||
+    !set(p.modes, ['Remote', 'Hybrid', 'On-site']) ||
+    typeof p.keepUnknown !== 'boolean' ||
+    !(p.min === null || (Number.isFinite(p.min) && p.min >= 0 && p.min <= 1e8)) ||
+    ![p.keywords, p.exclude, p.location].every((x) => text(x, 420)) ||
+    !set(p.sources, sources) ||
+    !p.sources.length ||
+    !exact(p.boards, p.sources)
+  )
+    return false;
+  let count = 0;
+  for (const source of p.sources) {
+    const board = p.boards[source];
+    if (!text(board, 1700) || (source === 'Jobicy' && board !== 'remote')) return false;
+    const names = board.split(', ');
+    if (!names.every((n) => /^[\w-]{1,65}$/.test(n))) return false;
+    count += names.length;
+  }
+  return count <= 24;
+}
+
+// Generate and score a transient copy. Do not persist one copy of a potentially
+// long résumé per posting. Review regenerates the same text from the same facts.
+export function tailoredMatch(job, profile) {
+  const base = rank(job, profile);
+  if (!profile.resume?.trim() || job.linkOnly) return { ...base, profileScore: base.score };
+  const text = job.draft ?? tailor(job, profile, base);
+  const r = job.draft != null ? base : rank({ ...job, draft: text }, profile);
+  const rows = r.rows.map((v) => ({ ...v, hit: v.hit && v.after ? v.hit : '' }));
+  const gaps = rows.filter((v) => !v.hit),
+    block = gaps.some((v) => v.kind === 'required');
+  const score = r.draft;
+  const group =
+    score === null
+      ? 'Unscored'
+      : score < 55
+        ? 'Stretch'
+        : block
+          ? 'Review'
+          : score >= 80
+            ? 'Strong'
+            : 'Possible';
+  return { ...r, profileScore: r.score, score, rows, gaps, block, group };
 }

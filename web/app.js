@@ -1,3 +1,9 @@
+import { createPlanner } from './planner.js';
+import { inbox } from './inbox.js';
+import { levels, levelOf } from './engine.js';
+import { createLearning } from './learning.js';
+import { createBooks } from './books.js';
+import { createBuilder } from './builder.js';
 import { device } from './storage.js';
 import { milestones } from './interview.js';
 import { ai } from './intelligence.js';
@@ -11,6 +17,7 @@ import {
   requirements,
   skills,
   tailor,
+  tailoredMatch,
   filterIssues,
   keyOf,
   safeUrl,
@@ -48,8 +55,11 @@ const input = (lbl, id, v = '', hint = '', type = 'text', attrs = '') =>
 const check = (name, v, yes, cls = 'check') =>
   `<label class="${cls}"><input type="checkbox" name="${name}" value="${esc(v)}" ${yes ? 'checked' : ''}>${esc(v)}</label>`;
 const checked = (name) =>
-  Array.from(document.querySelectorAll('input[name="' + name + '"]:checked'), (n) => n.value);
-const get = (id) => el(id).value.trim();
+  Array.from(
+    (dialog.open ? dialog : el('main')).querySelectorAll('input[name="' + name + '"]:checked'),
+    (n) => n.value,
+  );
+const get = (id) => ((dialog.open && dialog.querySelector('#' + id)) || el(id)).value.trim();
 const pct = (n) => (n == null ? '—' : n + '%');
 const pill = (s, c = '') => `<span class="pill ${c}">${esc(s)}</span>`;
 const uid = () => crypto.randomUUID();
@@ -87,6 +97,8 @@ const defaultPrefs = () => ({
   location: '',
   min: null,
   modes: [],
+  levels: [],
+  keepUnknown: true,
   sources: [],
   boards: { ...boardPresets },
 });
@@ -104,6 +116,7 @@ let runtime = { mode: 'web', sync: false },
   group = '',
   source = '',
   mode = '',
+  level = '',
   hideConflicts = false,
   page = 0,
   cache = new Map(),
@@ -117,7 +130,7 @@ const profile = () => state().profile;
 const job = (id) => state().jobs.find((j) => j.id === id);
 const calculate = (j) => {
   if (!cache.has(j.id)) {
-    const r = rank(j, profile());
+    const r = tailoredMatch(j, profile());
     const f = filterIssues(j, state().prefs);
     cache.set(j.id, {
       ...r,
@@ -150,9 +163,12 @@ function error(text) {
   } else notify(text);
 }
 const cancel = act('close', 'Cancel');
+const selected = new Set(),
+  returning = new Set();
+let reviews = [];
 const safeLink = (j) =>
   safeUrl(j.url)
-    ? `<a class="btn" href="${esc(safeUrl(j.url))}" target="_blank" rel="noopener noreferrer">${I('Globe', 16)}Employer page</a>`
+    ? `<a class="btn" data-employer="${esc(j.id)}" href="${esc(safeUrl(j.url))}" target="_blank" rel="noopener noreferrer">${I('Globe', 16)}Employer page</a>`
     : '';
 const title = (h, sub, buttons = '') =>
   `<div class="between heading"><div><h1>${h}</h1><p>${sub}</p></div><div class="actions">${buttons}</div></div>`;
@@ -164,20 +180,41 @@ const tagScore = (r) =>
   `<span class="score ${r.group}">${pct(r.score)}${r.score != null ? `<span class="rail"><i style="width:${r.score}%;background:${colors[r.group]}"></i></span>` : ''}</span>`;
 const human = (n) => (n < 1000 ? Math.round(n) + ' ms' : (n / 1000).toFixed(1) + ' s');
 function cleanFilters() {
-  q = group = mode = source = '';
+  q = group = mode = source = level = '';
   hideConflicts = false;
   page = 0;
   sort = 'score';
 }
 function home(v = 'matches') {
   studio.close();
+  books.stop();
+  if (
+    [
+      'profile',
+      'resumes',
+      'agents',
+      'applied',
+      'candidate',
+      'alerts',
+      'schedule',
+      'library',
+      'learn',
+      'sources',
+    ].includes(v) &&
+    sample
+  )
+    real();
   view = v;
   cleanFilters();
   render();
   window.scrollTo(0, 0);
 }
 function real() {
-  studio.reset();
+  selected.clear();
+  reviews = [];
+  returning.clear();
+  if (sample) studio.reset();
+  else studio.close();
   assistant.clear();
   sample = false;
   session = [];
@@ -191,7 +228,7 @@ function findStart() {
   return act('find', 'Find jobs', 'Search', 'btn primary');
 }
 function storeLocal() {
-  if (sample || !persist) return;
+  if (!persist) return;
   device('save', live).catch(() => notify('Device save failed. Your changes are in this tab only.'));
 }
 async function setPersistence(enabled) {
@@ -222,6 +259,17 @@ async function pull() {
   storeLocal();
 }
 async function mark(j, stage) {
+  if (stage === 'applied') {
+    j.confirmedAt = Date.now();
+    returning.delete(j.id);
+  }
+
+  if (!sample && j.stage !== stage)
+    mail.add(
+      stageName[stage] || 'Job updated',
+      j.company + ' · ' + j.title,
+      stage === 'prepared' ? 'agents' : stage === 'saved' ? 'saved' : 'applications',
+    );
   j.stage = stage;
   j.updated = Date.now();
   storeLocal();
@@ -247,20 +295,28 @@ function chrome() {
   const navs = [
     ['matches', 'Job matches', 'LayoutDashboard'],
     ['saved', 'Saved jobs', 'Bookmark', n],
+    ['schedule', 'Search schedule', 'CalendarClock'],
+    ['resumes', 'Résumés', 'FileText'],
+    ['agents', 'Agent desk', 'Workflow'],
     ['applications', 'Applications', 'BriefcaseBusiness'],
+    ['applied', 'Applied jobs', 'BriefcaseCheck'],
     ['practice', 'Interview prep', 'AudioLines'],
     ['reports', 'Reports', 'ChartNoAxesCombined'],
+    ['library', 'Library', 'Library'],
+    ['learn', 'Learn AI', 'GraduationCap'],
+    ['candidate', 'Candidate page', 'BookUser'],
     ['sources', 'Job sources', 'Globe'],
     ['profile', 'My profile', 'UserRound'],
   ];
   const showName = sample ? 'Sample profile' : profile().name || 'My workspace';
   el('sidebar').innerHTML = `<div class="brand"><img src="/mark.svg" alt="">Roleboard</div>
-  <nav aria-label="Workspace navigation">${navs.map(([id, label, ic, count], i) => `${i === 0 ? '<div class="caption">Workspace</div>' : i === 5 ? '<div class="caption">Preferences</div>' : ''}<button class="nav ${view === id ? 'chosen' : ''}" ${view === id ? 'aria-current="page"' : ''} data-act="nav" data-id="${id}">${I(ic)}${label}${count ? '<span>' + count + '</span>' : ''}</button>`).join('')}<button class="nav" data-act="models">${I('Sparkles', 19)}AI settings${ai.state() ? '<span aria-label="Connected">✓</span>' : ''}</button></nav>
+  <nav aria-label="Workspace navigation">${navs.map(([id, label, ic, count], i) => `${i === 0 ? '<div class="caption">Workspace</div>' : id === 'library' ? '<div class="caption">Learning</div>' : id === 'candidate' ? '<div class="caption">Personal</div>' : ''}<button class="nav ${view === id ? 'chosen' : ''}" ${view === id ? 'aria-current="page"' : ''} data-act="nav" data-id="${id}">${I(ic)}${label}${count ? '<span>' + count + '</span>' : ''}</button>`).join('')}<button class="nav" data-act="models">${I('Sparkles', 19)}AI settings${ai.state() ? '<span aria-label="Connected">✓</span>' : ''}</button></nav>
   <div class="sidebottom"><button class="privacy" data-act="privacy"><span class="row">${I('ShieldCheck', 18)} Privacy controls</span><small>${persist ? 'Saved on this device' : 'Documents stay in memory'}</small></button>
   <button class="person" data-act="workspace"><span class="avatar">${sample ? 'AM' : I('UserRound', 18)}</span><span class="flex"><b>${esc(showName)}</b><small>${sample ? 'Demo workspace' : 'Personal workspace'}</small></span>${I('ChevronsUpDown', 16)}</button></div>`;
   el('bar').innerHTML =
-    `<div class="row crumb">${symbol('menu', 'Open navigation', 'Menu', '', 'mobile')}<span>Workspace</span>${I('ChevronRight', 15)}<b>${navs.find((n) => n[0] === view)?.[1] || 'Overview'}</b></div>
-  <div class="row actionset">${sample ? `<span class="tag gold">${I('Layers3', 15)}Sample data</span>${act('real', 'My workspace', '', 'btn small')}` : `<button class="tag ${syncOn ? 'mint' : 'violet'}" data-act="privacy">${I(syncOn ? 'Cloud' : 'LockKeyhole', 15)}${syncOn ? 'Status sync on' : 'Device only'}</button>`}<button class="btn soft small ask-guide" aria-label="Ask Roleboard" title="Ask Roleboard" data-act="chat">${I('Sparkles', 17)}<span>Ask Roleboard</span></button>${symbol('help', 'How Roleboard works', 'CircleHelp')}</div>`;
+    `<div class="row crumb">${symbol('menu', 'Open navigation', 'Menu', '', 'mobile')}<span>Workspace</span>${I('ChevronRight', 15)}<b>${navs.find((n) => n[0] === view)?.[1] || 'Notifications'}</b></div>
+  <div class="row actionset">${sample ? `<span class="tag gold">${I('Layers3', 15)}Sample data</span>${act('real', 'My workspace', '', 'btn small')}` : `<button class="tag ${syncOn ? 'mint' : 'violet'}" data-act="privacy">${I(syncOn ? 'Cloud' : 'LockKeyhole', 15)}${syncOn ? 'Status sync on' : 'Device only'}</button>`}${mail.bell()}<button class="btn soft small ask-guide" aria-label="Ask Roleboard" title="Ask Roleboard" data-act="chat">${I('Sparkles', 17)}<span>Ask Roleboard</span></button>${symbol('help', 'How Roleboard works', 'CircleHelp')}</div>`;
+  mail.badge();
 }
 function charts(list) {
   const bins = Object.keys(colors)
@@ -298,6 +354,7 @@ function filtered(list) {
     return (
       (!group || r.group === group) &&
       (!mode || j.mode === mode) &&
+      (!level || levelOf(j) === level) &&
       (!source || j.source === source) &&
       (!hideConflicts || !r.hard.length) &&
       (!q ||
@@ -338,7 +395,7 @@ function renderTable() {
     .slice(page * per, page * per + per)
     .map((j) => {
       const r = calculate(j);
-      return `<tr data-act="detail" data-id="${j.id}"><td><button data-act="detail" data-id="${j.id}">${jobName(j)}</button></td>
+      return `<tr data-act="detail" data-id="${j.id}"><td><div class="row tight">${!sample && profile().resume && !j.linkOnly ? `<input type="checkbox" data-pick="${esc(j.id)}" aria-label="Select ${esc(j.title + ' at ' + j.company)}" ${selected.has(j.id) ? 'checked' : ''}>` : ''}<button class="flex" data-act="detail" data-id="${j.id}">${jobName(j)}</button></div></td>
       <td>${esc(j.location)}<small>${esc(j.mode)}</small></td><td class="money hide-small">${esc(salary(j))}</td>
       <td>${tagScore(r)}</td><td class="hide-mid">${pill(r.hard.length ? 'Conflict' : groupNames[r.group], r.hard.length ? 'gold' : r.group)}</td>
       <td>${['review', 'prepared'].includes(j.stage) ? symbol('draft', 'Open draft', 'FileText', j.id, 'activeicon') : symbol('bookmark', j.stage === 'saved' ? 'Remove bookmark' : 'Save job', 'Bookmark', j.id, j.stage === 'saved' ? 'activeicon' : '')}</td></tr>`;
@@ -386,9 +443,11 @@ function matches() {
   if (!profile().resume)
     body +=
       '<div class="mb">' +
-      msg('These listings are unscored. Add your résumé in My profile for evidence-based matching.') +
+      msg('These listings are unscored. Add your résumé in Résumés for evidence-based matching.') +
       '</div>';
   if (!saved) body += charts(list);
+  if (!sample && profile().resume)
+    body += `<div class="between mb"><p class="notes flex">Each match is scored on a tailored copy. Pick jobs to review their résumés before filling.</p><button class="btn soft" id="reviewPicks" data-act="reviewPicks">Review selected (${selected.size})</button></div>`;
   body += `<section class="block tablewrap"><div class="toolbar between"><div class="row tight"><h2>${saved ? 'Shortlist' : 'Opportunities'}</h2><span id="jobCount" class="count"></span></div>
   <div class="controls"><label class="search">${I('Search', 17)}<input id="search" value="${esc(q)}" aria-label="Search jobs" placeholder="Search jobs or skills"></label>
   ${act('filter', 'Filters' + (group || source || mode || hideConflicts ? ' •' : ''), 'SlidersHorizontal', 'btn')}
@@ -433,26 +492,42 @@ function render() {
   chrome();
   if (['matches', 'saved'].includes(view)) matches();
   else if (view === 'profile') profileView();
+  else if (view === 'resumes') resumeView();
+  else if (view === 'schedule') planner.show();
+  else if (view === 'agents') agents();
+  else if (view === 'applied') appliedJobs();
+  else if (view === 'alerts') mail.show();
+  else if (view === 'library') books.show();
+  else if (view === 'learn') learning.show();
+  else if (view === 'candidate') builder.show();
   else if (view === 'sources') sources();
   else if (view === 'reports') reports();
   else if (view === 'practice') studio.show();
   else queueView();
+  builder.mount(view);
 }
 
 const selectBoards = (
   p,
 ) => `<div class="between"><h3>Employer boards</h3>${act('allboards', 'Select all', '', 'linkbtn')}</div>
 <div class="boardlist">${Object.entries(p.boards)
+  .filter(([s]) => Object.hasOwn(boardPresets, s))
   .map(
     ([src, boards]) =>
       `<div class="boardcard">${check('source', src, p.sources.includes(src))}<input aria-label="${src} board names" type="text" value="${esc(boards)}" id="board${src}"></div>`,
   )
   .join('')}</div>
-<small>Enter comma-separated employer board names or paste the employer’s board URL. The names above are editable examples. Only checked sources run.</small>`;
+<small>Enter comma-separated employer board names or paste the employer’s board URL. The names above are editable examples. Only checked sources run.</small>
+ <div class="feed-choice">${check('source', 'Jobicy', p.sources.includes('Jobicy'))}<small>Search the public <a href="https://jobicy.com/" target="_blank" rel="noreferrer">Jobicy</a> feed for remote engineering and data science roles. Up to 100 recent listings.</small></div>`;
 function searchEditor(p) {
   return `<h3>Role families</h3><div class="choices">${Object.keys(tracks)
     .map((t) => check('track', t, p.tracks.includes(t), 'selectbox'))
     .join('')}</div>
+ <div class="stack tight"><b class="formlabel">Experience level</b><div class="choices">${levels
+   .slice(0, -1)
+   .map((v) => check('level', v, p.levels?.includes(v), 'selectbox'))
+   .join('')}</div>
+ ${check('unknown', 'Keep jobs with no stated level for review', p.keepUnknown !== false)}<small>Leave all levels blank for any level. We use the job title or the level supplied by the source.</small></div>
  ${input('Additional job titles', 'keywords', p.keywords, 'Separate titles with commas')}
  <div>${tool('search', 'Suggest related titles')}</div>
  ${input('Exclude titles containing', 'exclude', p.exclude, 'Optional, e.g. principal, intern')}
@@ -477,6 +552,8 @@ function searchDialog() {
 function getPrefs() {
   const p = {
     tracks: checked('track'),
+    levels: checked('level'),
+    keepUnknown: !!checked('unknown').length,
     modes: checked('workmode'),
     min: Number(get('min')) || null,
     location: get('location'),
@@ -510,6 +587,7 @@ function getPrefs() {
       throw Error('Enter valid ' + src + ' board names, such as ' + boardPresets[src] + '.');
     p.boards[src] = boards.join(', ');
   }
+  if (p.sources.includes('Jobicy')) p.boards.Jobicy = 'remote';
   if (!p.sources.length) throw Error('Choose at least one source to search.');
   if (p.sources.reduce((n, s) => n + p.boards[s].split(',').length, 0) > 24)
     throw Error('Use up to 24 boards per search.');
@@ -550,6 +628,7 @@ async function search() {
     prefs.boards[source].split(', ').map((board) => ({ source, board })),
   );
   const seen = new Map(live.jobs.map((j) => [keyOf(j), j]));
+  real();
   const report = {
     rows: [],
     total: 0,
@@ -586,6 +665,8 @@ async function search() {
               report.duplicates++;
               if (old.description !== j.description) {
                 old.description = j.description;
+                old.excerpt = false;
+                old.level = j.level;
                 old.req = j.req;
                 old.min = j.min;
                 old.max = j.max;
@@ -638,12 +719,31 @@ async function search() {
     4,
   );
   clearTimeout(hardStop);
+  if (live.profile.resume) {
+    cache.clear();
+    const targets = live.jobs.filter((j) => j.lastSeen === report.at);
+    for (let i = 0; i < targets.length; i += 10) {
+      if (el('scanProgress'))
+        el('scanProgress').textContent =
+          'Tailoring and scoring ' +
+          Math.min(i + 10, targets.length) +
+          ' of ' +
+          targets.length +
+          ' on this device';
+      for (const j of targets.slice(i, i + 10)) calculate(j);
+      if (i + 10 < targets.length) await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+  }
   report.time = performance.now() - start;
   report.stopped = signal.aborted;
   live.search = report;
+  mail.add(
+    'Search finished',
+    report.added + ' new jobs · ' + report.failed + ' failed boards',
+    'reports',
+  );
   searching = false;
   controller = null;
-  real();
   storeLocal();
   dialog.close();
   home();
@@ -664,61 +764,166 @@ function filters() {
   const opts = (a) => [['', 'All'], ...a.map((v) => [v, v])];
   modal(
     'Filter opportunities',
-    `<label>Fit category${select('category', [['', 'All categories'], ...Object.entries(groupNames)], group, 'Category')}</label><label>Work arrangement${select('work', opts([...modeList, 'Unlisted']), mode, 'Work arrangement')}</label><label>Source${select('provider', opts([...new Set(listView().map((j) => j.source))]), source, 'Source')}</label>${check('conflicts', 'Hide confirmed pay and workplace conflicts', hideConflicts)}`,
+    `<label>Fit category${select('category', [['', 'All categories'], ...Object.entries(groupNames)], group, 'Category')}</label><label>Work arrangement${select('work', opts([...modeList, 'Unlisted']), mode, 'Work arrangement')}</label><label>Experience level${select('levelFilter', opts(levels), level, 'Experience level')}</label><label>Source${select('provider', opts([...new Set(listView().map((j) => j.source))]), source, 'Source')}</label>${check('conflicts', 'Hide confirmed pay and workplace conflicts', hideConflicts)}`,
     act('clear', 'Clear') + act('applyfilters', 'Apply filters', '', 'btn primary'),
   );
 }
+function theme(value) {
+  const name = ['light', 'dark', 'system', 'mint'].includes(value) ? value : 'light';
+  document.documentElement.dataset.theme =
+    name === 'system' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : name;
+}
+try {
+  theme(localStorage.getItem('rb-theme'));
+  matchMedia('(prefers-color-scheme: dark)').onchange = () => theme(localStorage.getItem('rb-theme'));
+} catch {}
 function profileView() {
   const p = live.profile;
   el('main').innerHTML =
-    title('My profile', 'Your verified facts are the only source for résumé edits.') +
-    `<section class="block pad stack" style="max-width:850px">
- ${msg('Documents are read in this browser. ' + (persist ? 'This device saves your workspace.' : 'Changes disappear on refresh unless you enable device storage.'), '', 'ShieldCheck')}
- <div class="two">${input('Full name', 'fullName', p.name, 'As it should appear') + input('Email address', 'email', p.email, 'Email', 'email')}</div>
- ${input('Phone', 'phone', p.phone, 'Optional', 'tel')}
- <label class="drop">${I('Upload', 19)}Read résumé<input type="file" id="file" accept=".pdf,.docx,.txt,.md"></label>
+    title(
+      'My profile',
+      'Edit your contact details and choose how Roleboard looks.',
+      act('nav', 'My candidate page', 'BookUser', 'btn', 'candidate'),
+    ) +
+    `<div class="workspace-grid">
+ <section class="block pad stack"><h2>Contact details</h2>
+ ${input('Full name', 'fullName', p.name)}
+ <div class="two break">${input('Email address', 'email', p.email, '', 'email') + input('Phone', 'phone', p.phone, 'Optional', 'tel')}</div>
+ ${input('Professional headline', 'headline', p.headline, 'Role or specialty')}
+ <div class="two break">${input('Location', 'city', p.city) + input('Portfolio URL', 'portfolio', p.portfolio, 'https://…', 'url')}</div>
+ ${check('persist', 'Remember my workspace on this device', true)}
+ <small>Saving here stores your personal workspace in this browser. Updating contact details requires a fresh draft review.</small>
+ <div id="profileError" role="alert" class="error"></div>
+ <div class="actions">${act('savecontact', 'Save profile', 'Save', 'btn primary')}${act('privacy', 'Privacy controls', 'ShieldCheck')}</div></section>
+ <div class="stack"><section class="block pad stack"><h2>Appearance</h2><label>Theme${select(
+   'themePicker',
+   [
+     ['light', 'Light'],
+     ['dark', 'Dark'],
+     ['mint', 'Sage'],
+     ['system', 'Use device theme'],
+   ],
+   localStorage.getItem('rb-theme') || 'light',
+   'Theme',
+ )}</label>
+ <div class="paint"><i></i><i></i><i></i><i></i></div><small>Changes apply immediately across the site.</small></section>
+ <section class="block pad stack"><h2>Your workspace</h2>${act('nav', 'Manage résumés', 'FileText', 'btn', 'resumes')}${act('nav', 'Email notifications', 'Inbox', 'btn', 'alerts')}${act('models', 'AI settings', 'Sparkles')}</section></div></div>`;
+  el('themePicker').onchange = (e) => {
+    theme(e.target.value);
+    localStorage.setItem('rb-theme', e.target.value);
+  };
+}
+function invalidateDrafts() {
+  session = [];
+  for (const j of live.jobs) {
+    if (j.stage === 'prepared') j.stage = 'review';
+    j.approved = false;
+    delete j.localCheck;
+    delete j.agentProgress;
+    if (j.draft) j.changed = true;
+  }
+  cache.clear();
+}
+async function saveContact() {
+  if (!el('email').checkValidity()) throw Error('Check the email address.');
+  if (get('portfolio') && !safeUrl(get('portfolio'))) throw Error('Enter an HTTPS portfolio link.');
+  const next = {
+    ...live.profile,
+    name: get('fullName'),
+    email: get('email'),
+    phone: get('phone'),
+    headline: get('headline'),
+    city: get('city'),
+    portfolio: get('portfolio'),
+  };
+  if (['name', 'email', 'phone', 'portfolio', 'city'].some((k) => live.profile[k] !== next[k]))
+    invalidateDrafts();
+  live.profile = next;
+  await setPersistence(!!checked('persist').length);
+  render();
+  notify(persist ? 'Profile saved on this device.' : 'Profile updated in memory.');
+}
+let masterFile;
+function resumeView() {
+  masterFile = live.original;
+  const p = live.profile;
+  const list = live.jobs.filter((j) => !j.linkOnly && j.stage !== 'archived');
+  el('main').innerHTML =
+    title(
+      'Résumés',
+      'Save a master résumé and approve a separate copy for each role.',
+      act('nav', 'Agent desk', 'Workflow', 'btn', 'agents'),
+    ) +
+    `<div class="workspace-grid"><section class="block pad stack"><div class="between"><h2>Master résumé</h2>${pill(p.resume ? (persist ? 'Saved on device' : 'In memory') : 'No résumé', 'violet')}</div>
+ ${p.resume ? `<div class="actions">${live.original ? '<button class="linkbtn" id="originalFile">Download original</button>' : ''}<button class="linkbtn" id="masterDownload">Download text</button><button class="linkbtn danger" id="eraseResume">Remove résumé</button></div>` : ''}
+  <label class="drop">${I('Upload', 19)}Upload résumé<input type="file" id="file" accept=".pdf,.docx,.txt,.md"></label>
  <label>Master résumé<textarea id="resume" rows="10" maxlength="100000" placeholder="Paste your résumé or import a document. Check the extracted text before saving.">${esc(p.resume)}</textarea></label>
  <label>Additional verified experience <small>One fact per line. Include context for each tool or result.</small><textarea id="facts" rows="4" placeholder="Only include claims you can support.">${esc(p.facts)}</textarea></label>
  ${check('confirmed', 'I checked this résumé and the supporting facts for accuracy.', false)}
- ${check('persist', 'Keep my documents and jobs in this browser on this device.', persist)}
+ ${check('persist', 'Save this résumé, my jobs and drafts on this device', true)}
  <div class="error" id="profileError" role="alert"></div>
- <div class="row">${act('saveprofile', 'Save profile', 'Save', 'btn primary') + act('privacy', 'Storage settings', 'ShieldCheck', 'btn')}</div></section>`;
+ <div class="row">${act('saveprofile', 'Save résumé', 'Save', 'btn primary') + act('privacy', 'Storage settings', 'ShieldCheck', 'btn')}</div></section>
+ <div class="stack"><section class="block pad stack"><h2>Tailor to a job</h2><p class="notes">Save your verified master first. Open a tailored copy, check each change and approve it before preparing an application.</p>
+ ${
+   p.resume && list.length
+     ? `<label>Target job${select(
+         'targetResume',
+         list.map((j) => [j.id, j.company + ' · ' + j.title]),
+         list[0].id,
+         'Target job',
+       )}</label><button id="tailorChosen" class="btn primary">Tailor résumé</button>`
+     : act('nav', list.length ? 'Review jobs' : 'Find a job', 'Search', 'btn', 'matches')
+ }
+ </section><section class="block pad stack"><h2>Job-specific copies</h2>${
+   list
+     .filter((j) => j.draft)
+     .map(
+       (j) =>
+         `<button class="detailrow" data-act="draft" data-id="${esc(j.id)}">${jobName(j)}${pill(j.approved ? 'Approved' : 'Review', j.approved ? 'mint' : 'gold')}</button>`,
+     )
+     .join('') || '<p class="notes">Saved drafts will appear here.</p>'
+ }</section></div></div>`;
+  if (el('originalFile'))
+    el('originalFile').onclick = () =>
+      download(live.original.name, live.original, live.original.type || 'application/octet-stream');
+  if (el('masterDownload')) el('masterDownload').onclick = () => download('Resume.txt', p.resume);
+  if (el('eraseResume'))
+    el('eraseResume').onclick = () =>
+      modal(
+        'Remove résumé and copies?',
+        '<p>Remove the master file, its text, supporting facts and tailored drafts from this workspace? Job records remain.</p>',
+        act('close', 'Cancel') + act('erase', 'Remove documents', '', 'btn danger'),
+      );
+  if (el('tailorChosen')) el('tailorChosen').onclick = () => draft(job(get('targetResume')));
   el('file').onchange = async (e) => {
     if (!e.target.files[0]) return;
+    const file = e.target.files[0],
+      field = el('file');
     el('profileError').textContent = 'Reading file…';
     try {
-      const text = await readText(e.target.files[0]);
+      const text = await readText(file);
+      if (field !== el('file') || field.files[0] !== file) return;
+      masterFile = file;
+      document.querySelector('[name=confirmed]').checked = false;
       el('resume').value = text;
       el('profileError').textContent = '';
       notify('Review extracted text before saving.');
     } catch (err) {
-      el('profileError').textContent = err.message;
+      if (field === el('file')) el('profileError').textContent = err.message;
     }
   };
 }
 async function saveProfile() {
   if (!get('resume') || !checked('confirmed').length)
     throw Error('Enter your résumé and confirm the facts first.');
-  if (!el('email').checkValidity()) throw Error('Check the email address.');
-  const p = {
-    name: get('fullName'),
-    email: get('email'),
-    phone: get('phone'),
-    resume: get('resume'),
-    facts: get('facts'),
-  };
-  if (JSON.stringify(live.profile) !== JSON.stringify(p)) {
-    live.jobs.forEach((j) => {
-      if (j.stage === 'prepared') j.stage = 'review';
-      j.approved = false;
-      if (j.draft) j.changed = true;
-    });
-  }
-  live.profile = p;
+  const resume = get('resume'),
+    facts = get('facts');
+  if (live.profile.resume !== resume || live.profile.facts !== facts) invalidateDrafts();
+  live.profile = { ...live.profile, resume, facts };
+  live.original = masterFile;
   await setPersistence(!!checked('persist').length);
-  real();
-  home();
-  notify('Profile saved. Recheck existing drafts after any changes.');
+  render();
+  notify(persist ? 'Master résumé saved on this device.' : 'Master résumé kept in this tab only.');
 }
 function importForm(existing = null) {
   modal(
@@ -830,13 +1035,14 @@ function detail(j) {
   modal(
     'Job details',
     `${jobName(j)}
- <div class="badges">${pill(j.location) + pill(j.mode) + pill(salary(j)) + pill(j.source, 'violet')}${j.published ? pill(new Date(j.published).toLocaleDateString()) : ''}</div>
+ <div class="badges">${pill(j.location) + pill(levelOf(j)) + pill(j.mode) + pill(salary(j)) + pill(j.source, 'violet')}${j.published ? pill(new Date(j.published).toLocaleDateString()) : ''}</div>
+ ${j.excerpt ? msg('This scheduled result contains a description excerpt. Check the full posting before using its score.', 'warn') : ''}
  ${!sample && (j.linkOnly || j.source === 'Manual') ? act('complete', 'Edit job details', 'Pencil', 'btn', j.id) : ''}
  ${sample ? msg('Fictional opportunity and example profile. No employer is connected.') : ''}
  ${issues.length ? msg(issues.map(esc).join(' · '), 'warn', 'CircleAlert') : ''}
- <div class="three"><div class="scorebox"><small>Profile fit</small><strong>${pct(r.score)}</strong></div><div class="scorebox"><small>Original résumé</small><strong>${pct(r.before)}</strong></div><div class="scorebox"><small>${j.draft != null ? 'Draft' : 'Projected'}</small><strong>${pct(r.draft)}</strong></div></div>
+ <div class="three"><div class="scorebox"><small>Profile fit</small><strong>${pct(r.profileScore)}</strong></div><div class="scorebox"><small>Original résumé</small><strong>${pct(r.before)}</strong></div><div class="scorebox"><small>${j.draft != null ? 'Saved draft' : 'Tailored fit'}</small><strong>${pct(r.draft)}</strong></div></div>
  <div class="between">${pill(r.hard.length ? 'Preference conflict' : groupNames[r.group], r.group)}${act('scoring', 'Scoring method', 'Info', 'linkbtn', j.id)}</div>
- ${!profile().resume ? msg('Add a résumé in My profile to score this role.') : '<p class="notes">Fit measures supported skill mentions. Verify every match, seniority, years of experience, degree and eligibility against the full description.</p>'}
+ ${!profile().resume ? msg('Add a résumé in Résumés to score this role.') : '<p class="notes">The category uses the tailored copy and only counts skills backed by the master résumé or verified facts. Verify every match, seniority, years of experience, degree and eligibility against the full description.</p>'}
  <div><div class="between mb"><h3>Evidence by requirement</h3>${act('editreq', 'Edit criteria', 'Pencil', 'linkbtn', j.id)}</div>
  ${r.rows.map((v) => `<div class="detailrow">${v.hit ? '<span style="color:var(--green)">' + I('CircleCheck') + '</span>' : '<span style="color:var(--amber)">' + I('CircleHelp') + '</span>'}<div class="flex"><div class="between"><b>${esc(v.key)}</b><small>${v.kind} · ${v.hit ? v.weight : 0}/${v.weight}</small></div><div class="meta">Job · ${esc(v.quote || 'User-defined criterion')}</div><p>${v.hit ? esc((v.before ? 'Résumé · ' : 'Supporting fact · ') + v.hit) : 'No evidence yet. Verify before claiming.'}</p></div></div>`).join('') || '<p>No known criteria detected. Add them manually to score this job.</p>'}</div>
  <div class="actions">${tool('job', 'Explain this job', j.id)}${tool('application', 'Application checklist', j.id)}</div>
@@ -847,7 +1053,7 @@ function detail(j) {
       : act('bookmark', j.stage === 'saved' ? 'Remove saved' : 'Save job', 'Bookmark', 'btn', j.id)) +
       (profile().resume
         ? act('draft', j.draft ? 'Review draft' : 'Tailor résumé', 'FileText', 'btn primary', j.id)
-        : act('nav', 'Add résumé', 'Upload', 'btn primary', 'profile')),
+        : act('nav', 'Add résumé', 'Upload', 'btn primary', 'resumes')),
     true,
   );
 }
@@ -894,16 +1100,17 @@ function scoring(id) {
   );
 }
 function draft(j) {
+  if (reviews[0] !== j) reviews = [];
   if (!profile().resume) {
     dialog.close();
-    home('profile');
+    home('resumes');
     return;
   }
 
   const text = j.draft ?? tailor(j, profile());
   const r = rank({ ...j, draft: text }, profile());
   modal(
-    'Résumé review',
+    reviews.length ? 'Résumé review · ' + reviews.length + ' remaining' : 'Résumé review',
     `${jobName(j)}
  <p class="notes">A local first draft highlights matching skills, reorders related bullet points and adds relevant verified facts. Check the wording and formatting before approval.</p>
  ${j.changed ? msg('Your profile or the posting changed. Rebuild this draft or check every edit.', 'warn') : ''}
@@ -940,8 +1147,9 @@ function queueView() {
   el('main').innerHTML =
     title(
       'Applications',
-      'Select approved drafts to prepare together on this device.',
-      (!sample && prepared.length ? act('watch', 'Watch in Chrome', 'Globe', 'btn') : '') +
+      'Review each stage and practice for upcoming interviews.',
+      (!sample ? act('nav', 'Agent desk', 'Workflow', 'btn', 'agents') : '') +
+        (!sample && prepared.length ? act('watch', 'Watch in Chrome', 'Globe', 'btn') : '') +
         act('prepare', 'Prepare selected', 'Play', 'btn primary'),
     ) +
     `<div class="stack">${msg('Preparation fills separate local review forms. Only you can open an employer’s site, transfer answers and submit.', '', 'ShieldCheck')}
@@ -988,7 +1196,9 @@ async function prepare() {
     .map(job)
     .filter((j) => j?.stage === 'prepared' && j.approved && j.draft)
     .map((j) => ({ j, step: 0, missing: [], done: false }));
-  queueView();
+  if (view === 'agents') agents();
+  else queueView();
+  builder.mount(view);
   await pool(
     session.map((s) => async () => {
       for (const [n, v] of [profile().name, profile().email, profile().phone, s.j.draft].entries()) {
@@ -1034,7 +1244,20 @@ async function prepare() {
       } else {
         s.note = 'Check the employer’s page for any additional questions.';
       }
+      if (!session.includes(s) || !s.j.approved) return;
       s.done = true;
+      s.j.localCheck = {
+        at: Date.now(),
+        missing: s.missing,
+        questions: s.questions || [],
+        note: s.note || '',
+      };
+      if (!sample)
+        mail.add(
+          'Local review ready',
+          s.j.company + ' · ' + s.j.title + ' · ' + s.missing.length + ' items to check',
+          'agents',
+        );
       updateSession(s);
     }),
     4,
@@ -1117,10 +1340,10 @@ function privacy() {
     'Privacy controls',
     `${msg('Scoring and draft storage run in your browser. Only you submit to employers.', 'ok', 'ShieldCheck')}
  ${check('storage', 'Remember my personal workspace on this device', persist)}
- <small>Only enable this on your computer. Browser storage is local and readable by anyone who can access this browser profile. Switching it off removes this app’s saved copy here.</small>
+ <small>Only enable this on your computer. Browser storage is local and readable by anyone who can access this browser profile. Switching it off removes the saved job workspace, profile and résumé here. Books, candidate page and page features have separate removal controls. Delete cloud schedules on Search schedule before clearing site data.</small>
  ${runtime.sync ? check('sync', 'Sync job status and fit scores across devices', syncOn) : '<p class="notes">Cloud sync is unavailable in this session.</p>'}
  <small>Sync shares only a hashed posting ID, stage, fit score and timestamp with your private account. Existing synced records are retained if you pause sync. Draft approval is local to the reviewed copy.</small>
- <div class="line"></div><p class="notes">Employer searches send the selected board name to the provider. AI is optional. Using a cloud model sends the indicated content to your account’s provider. The browser speech service may process audio online. Whisper sends audio through your OpenRouter account. Camera previews stay on this device.</p>`,
+ <div class="line"></div><p class="notes">Cloud schedules store selected filters, times and public results separately. Gmail checks sender and subject in this tab after you connect. Employer searches send the selected board name to the provider. AI is optional. Using a cloud model sends the indicated content to your account’s provider. The browser speech service may process audio online. Whisper sends audio through your OpenRouter account. Camera previews stay on this device.</p>`,
     cancel + act('saveprivacy', 'Save settings', 'Check', 'btn primary'),
   );
 }
@@ -1137,9 +1360,9 @@ function workspace() {
 function help() {
   modal(
     'How Roleboard works',
-    `<h3>Search your chosen sources</h3><p>Use Find jobs to select Greenhouse, Ashby or Lever employers. Board names come from a company’s careers URL. Imported jobs and earlier results stay in your workspace until archived. Confirm the job is still open before applying.</p>
- <h3>Check the evidence</h3><p>Add your résumé and verified experience in My profile. Open a role to check how the description was parsed and correct required or preferred terms.</p>
- <h3>Approve each draft</h3><p>Save the version you reviewed. In Applications, select several approved drafts to prepare local review forms together. Use the employer link to fill in any remaining information and submit yourself.</p>
+    `<h3>Search your chosen sources</h3><p>Use Find jobs to select Greenhouse, Ashby or Lever employers, or search Jobicy. Board names come from a company’s careers URL. Imported jobs and earlier results stay in your workspace until archived. Confirm the job is still open before applying.</p>
+ <h3>Check the evidence</h3><p>Add your résumé and verified experience in Résumés. Open a role to check how the description was parsed and correct required or preferred terms.</p>
+ <h3>Approve each draft</h3><p>Save the version you reviewed. In Agent desk, select several approved drafts to prepare local review forms together. Use the employer link to fill in any remaining information and submit yourself.</p>
  ${msg('The sample workspace uses fictional roles and a fictional candidate. Only the personal workspace can store real jobs.')}`,
     act('scoring', 'Scoring method', 'Calculator') +
       act('chat', 'Ask Roleboard', 'Sparkles', 'btn primary'),
@@ -1217,8 +1440,12 @@ async function handle(action, id) {
       home();
       break;
     case 'sample':
+      mail.disconnect();
       studio.reset();
       assistant.clear();
+      selected.clear();
+      reviews = [];
+      returning.clear();
       sample = true;
       session = [];
       cache.clear();
@@ -1242,7 +1469,7 @@ async function handle(action, id) {
       dialog.close();
       chrome();
       if (view === 'applications') queueView();
-      if (el('resume')) document.querySelector('[name=persist]').checked = persist;
+      if (el('resume') || el('email')) document.querySelector('[name=persist]').checked = persist;
       if (syncOn) await pull();
       if (view === 'applications') queueView();
       notify('Storage preferences updated.');
@@ -1253,7 +1480,24 @@ async function handle(action, id) {
       notify('Synced progress updated.');
       break;
     case 'profile':
-      home('profile');
+      home('resumes');
+      break;
+    case 'erase':
+      invalidateDrafts();
+      delete live.original;
+      masterFile = null;
+      live.profile.resume = live.profile.facts = '';
+      for (const item of live.jobs) {
+        delete item.draft;
+        if (item.stage === 'review') item.stage = 'saved';
+      }
+      if (persist) await device('save', live);
+      dialog.close();
+      render();
+      notify('Documents removed from this workspace.');
+      break;
+    case 'savecontact':
+      await saveContact();
       break;
     case 'saveprofile':
       await saveProfile();
@@ -1327,6 +1571,7 @@ async function handle(action, id) {
       group = get('category');
       source = get('provider');
       mode = get('work');
+      level = get('levelFilter');
       hideConflicts = checked('conflicts').length > 0;
       page = 0;
       dialog.close();
@@ -1390,7 +1635,17 @@ async function handle(action, id) {
       render();
       notify('Archived. Restore from Applications.');
       break;
+    case 'reviewPicks':
+      reviews = [...selected]
+        .map(job)
+        .filter(
+          (x) => x && !x.linkOnly && !Object.hasOwn(milestones, x.stage) && x.stage !== 'archived',
+        );
+      if (sample || !reviews.length) return notify('Select a job on the list first.');
+      draft(reviews[0]);
+      break;
     case 'draft':
+      reviews = [];
       draft(j);
       break;
     case 'regenerate':
@@ -1402,9 +1657,11 @@ async function handle(action, id) {
       const approving = action === 'approve';
       if (!get('draftText')) throw Error('Enter a résumé before saving.');
       if (approving && el('flag').dataset.block === 'yes')
-        throw Error('Verify new skills in My profile or remove them from this draft.');
+        throw Error('Verify new skills in Résumés or remove them from this draft.');
       if (approving && !checked('verified').length)
         throw Error('Review the draft and confirm its accuracy first.');
+      delete j.localCheck;
+      delete j.agentProgress;
       j.draft = get('draftText');
       j.approved = approving;
       j.changed = false;
@@ -1412,8 +1669,16 @@ async function handle(action, id) {
       cache.delete(id);
       if (!Object.hasOwn(milestones, j.stage)) await mark(j, approving ? 'prepared' : 'review');
       else storeLocal();
+      selected.delete(j.id);
+      if (reviews[0] === j) {
+        reviews.shift();
+        if (reviews.length) {
+          draft(reviews[0]);
+          return;
+        }
+      }
       dialog.close();
-      home('applications');
+      home(approving && !sample ? 'agents' : 'applications');
       notify(approving ? 'Approved on this device. No application was sent.' : 'Saved for review.');
       break;
     }
@@ -1433,15 +1698,16 @@ async function handle(action, id) {
         .filter((j) => j?.approved && j.stage === 'prepared' && j.draft);
       if (sample || !jobs.length || jobs.length > 4)
         throw Error('Select one to four approved jobs on this device.');
-      const { name, email, phone } = profile();
+      const { name, email, phone, city, portfolio } = profile();
       const batch = {
-        jobs: jobs.map(({ title, company, url }) => ({ title, company, url })),
-        contact: { full: name, email, phone },
+        run: uid(),
+        jobs: jobs.map(({ id, title, company, url, draft }) => ({ id, title, company, url, draft })),
+        contact: { full: name, email, phone, city, portfolio },
       };
       modal(
         'Watch in Chrome',
         `<div class="stack" data-roleboard-approved="${esc(JSON.stringify(batch))}">${jobs.map(jobName).join('')}</div>
-        <p>Keep this dialog open. Click the Roleboard review extension in your desktop Chrome toolbar. Review each destination and confirm which contact fields to fill.</p>
+        <div id="fillLive" class="stack tight" role="status"></div><p>Keep this dialog open. Click the Roleboard review extension in your desktop Chrome toolbar. Review each destination and confirm the fields and whether to paste each approved résumé into a matching text area.</p>
         <p class="notes">Supports direct Greenhouse and Lever job links. Only use it where assisted filling is permitted. Employer pages may save what you enter. You handle documents, screening questions and submission.</p>
         <details><summary>Set up the optional extension</summary>Load the companion folder from the source package as an unpacked Chrome extension. If you prefer, use Prepare selected for a local checklist instead.</details>`,
         act('close', 'Close'),
@@ -1466,7 +1732,7 @@ async function handle(action, id) {
       session = session.filter((s) => s.j.id !== id);
       await mark(j, 'applied');
       dialog.close();
-      render();
+      home('applied');
       break;
     case 'copy': {
       const [key, n] = id.split('|');
@@ -1506,6 +1772,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') closeMenu();
 });
 const studio = createStudio({
+  studyChat: () => assistant.chat('study'),
   state,
   calculate,
   stageName,
@@ -1517,7 +1784,41 @@ const studio = createStudio({
   pill,
   jobName,
 });
+const shared = {
+  title,
+  act,
+  select,
+  check,
+  checked,
+  esc,
+  modal,
+  dialog,
+  input,
+  get,
+  notify,
+  home,
+  real,
+  live,
+  storeLocal,
+  uid,
+  jobName,
+  pill,
+  calculate,
+  stageName,
+  mark,
+  runtime: () => runtime,
+  screen: () => view,
+  personal: () => !sample,
+  chat: (mode) => assistant.chat(mode),
+  refresh: render,
+};
+const mail = inbox(shared);
+const planner = createPlanner({ ...shared, groupNames, searchEditor, getPrefs, idFor, alert: mail.add });
+const learning = createLearning(shared);
+const books = createBooks(shared);
+const builder = createBuilder(shared);
 const assistant = createAssistant({
+  builder,
   esc,
   screen: () => view,
   runtime: () => runtime,
@@ -1536,6 +1837,8 @@ document.addEventListener('visibilitychange', () => {
 });
 window.addEventListener('pagehide', () => {
   studio.close();
+  books.stop();
+  mail.disconnect();
   assistant.clear();
   ai.disconnect();
 });
@@ -1614,7 +1917,8 @@ function useTool(ref) {
 try {
   const saved = (await device('read')) || JSON.parse(localStorage.getItem('rb-v1'));
   if (saved?.profile && Array.isArray(saved.jobs)) {
-    live = saved;
+    Object.assign(live, saved);
+    live.prefs = { ...defaultPrefs(), ...saved.prefs };
     persist = true;
   }
   sample = localStorage.getItem('rb-start') !== 'live';
@@ -1626,6 +1930,8 @@ fetch('/api/runtime')
   .then((r) => r.json())
   .then(async (val) => {
     runtime = val;
+    if (view === 'schedule') planner.show();
+    else planner.refresh(true);
     syncOn = runtime.sync && localStorage.getItem('rb-sync') === 'true';
     if (syncOn) {
       await pull();
@@ -1699,3 +2005,171 @@ async function saveLink() {
   home('saved');
   notify('Link saved. Add the description to get a score.');
 }
+
+setInterval(() => {
+  if (!document.hidden) planner.refresh(true);
+}, 300000);
+
+function agents() {
+  const jobs = live.jobs.filter((j) => j.stage === 'prepared' && j.approved && j.draft);
+  session = session.filter((s) => jobs.includes(s.j));
+  for (const j of jobs)
+    if (j.localCheck && !session.some((s) => s.j === j))
+      session.push({ j, ...j.localCheck, step: 4, done: true });
+  el('main').innerHTML =
+    title(
+      'Agent desk',
+      'Prepare approved jobs in parallel and watch their progress.',
+      act('nav', 'Applications', 'BriefcaseBusiness', 'btn', 'applications'),
+    ) +
+    `<div class="stack"><div class="three"><div class="scorebox"><small>Approved here</small><strong>${jobs.length}</strong></div><div class="scorebox"><small>Local checks complete</small><strong>${jobs.filter((j) => j.localCheck).length}</strong></div><div class="scorebox"><small>Employer forms inspected</small><strong>${jobs.filter((j) => j.agentProgress?.phase === 'review').length}</strong></div></div>
+ ${
+   jobs.length
+     ? `<section class="block pad stack"><div class="between"><h2>Approved drafts</h2><div class="actions">${act('prepare', 'Prepare selected', 'Play', 'btn primary')}${act('watch', 'Watch in Chrome', 'Globe')}</div></div>
+ <p class="notes">Prepare selected checks up to four local forms at once. Watch in Chrome uses the optional extension to fill confirmed contact fields and optional résumé text on supported Greenhouse and Lever pages. You verify the live form, attach a file if needed and submit there.</p>
+ ${jobs
+   .map(
+     (
+       j,
+     ) => `<article class="agentjob"><div class="between"><label class="check"><input name="prepare" type="checkbox" value="${esc(j.id)}" aria-label="Prepare ${esc(j.title)}">${jobName(j)}</label>${pill(j.agentProgress?.phase === 'review' ? 'Check live form' : j.localCheck ? 'Local review ready' : 'Approved', 'violet')}</div>
+ <p class="notes" id="agent-${j.id}">${esc(j.agentProgress?.text || 'No employer fields filled by this workspace yet.')}</p>
+ <div class="actions">${act('draft', 'Review résumé', 'FileText', 'btn small', j.id)}${safeLink(j)}${act('applied', 'I submitted it', 'Check', 'linkbtn', j.id)}</div></article>`,
+   )
+   .join('')}</section>
+ <div class="formqueue" id="sessionList"></div>`
+     : `<section class="block">${blank('No approved drafts', 'Tailor a copy in Résumés, review it and approve the exact text.', act('nav', 'Go to Résumés', 'FileText', 'btn primary', 'resumes'), 'Workflow')}</section>`
+ }</div>`;
+  showSessions();
+}
+// Companion progress is display-only. It never advances a submission stage.
+document.addEventListener('roleboard-progress', () => {
+  const node = dialog.querySelector('[data-roleboard-approved]');
+  if (!dialog.open || !node || sample || !node.dataset.progress) return;
+  try {
+    const batch = JSON.parse(node.dataset.roleboardApproved);
+    const { run, id, phase, text } = JSON.parse(node.dataset.progress);
+    const j = job(id);
+    if (
+      run !== batch.run ||
+      !batch.jobs.some((e) => e.id === id) ||
+      !j?.approved ||
+      j.stage !== 'prepared' ||
+      !['opening', 'review', 'stopped'].includes(phase)
+    )
+      return;
+    j.agentProgress = { phase, text: String(text).slice(0, 240), at: Date.now() };
+    if (el('agent-' + id)) el('agent-' + id).textContent = j.agentProgress.text;
+    el('fillLive').innerHTML = batch.jobs
+      .map(
+        (entry) =>
+          `<div class="notice">${esc(entry.company)} · ${esc(job(entry.id)?.agentProgress?.text || 'Waiting for review')}</div>`,
+      )
+      .join('');
+    if (phase === 'review') returning.add(j.id);
+    if (phase !== 'opening') {
+      mail.add('Browser agent update', j.company + ' · ' + j.agentProgress.text, 'agents');
+      notify(j.company + ' · ' + j.agentProgress.text);
+    }
+    storeLocal();
+  } catch {}
+});
+dialog.addEventListener('close', () => {
+  if (view === 'agents' && el('fillLive')) {
+    agents();
+    builder.mount(view);
+    if (returning.size) askReturned();
+  }
+});
+
+function appliedJobs() {
+  const jobs = live.jobs
+    .filter((j) => j.confirmedAt || j.stage === 'applied')
+    .sort((a, b) => (b.confirmedAt || 0) - (a.confirmedAt || 0));
+  el('main').innerHTML =
+    title(
+      'Applied jobs',
+      'Jobs you confirmed submitting. Track interview stages here.',
+      act('nav', 'All applications', 'BriefcaseBusiness', 'btn', 'applications'),
+    ) +
+    `<section class="block pad">${jobs.map((j) => `<article class="detailrow"><div class="flex"><button data-act="detail" data-id="${esc(j.id)}">${jobName(j)}</button><p class="notes">${j.confirmedAt ? 'Confirmed ' + new Date(j.confirmedAt).toLocaleDateString() : 'Applied status synced'}</p></div>${pill(stageName[j.stage], j.stage)}<div class="actions">${act('stage', 'Update stage', 'History', 'btn small', j.id)}${act('practice', 'Practice', 'AudioLines', 'btn small', j.id)}<button class="linkbtn" data-correct="${esc(j.id)}">Correct record</button></div></article>`).join('') || blank('No confirmed applications', 'Submit on the employer’s site, then confirm when you return. No fill or email adds a job automatically.', act('nav', 'Open agent desk', 'Workflow', 'btn', 'agents'), 'BriefcaseCheck')} </section>`;
+}
+document.addEventListener(
+  'click',
+  (e) => {
+    const pick = e.target.closest('[data-pick]');
+    if (pick) {
+      e.stopImmediatePropagation();
+      const id = pick.dataset.pick;
+      if (pick.checked) selected.add(id);
+      else selected.delete(id);
+      if (el('reviewPicks')) el('reviewPicks').textContent = 'Review selected (' + selected.size + ')';
+      return;
+    }
+    const link = e.target.closest('[data-employer]'),
+      j = link && job(link.dataset.employer);
+    if (
+      !sample &&
+      j &&
+      !j.confirmedAt &&
+      !Object.hasOwn(milestones, j.stage) &&
+      j.stage !== 'archived'
+    ) {
+      returning.add(j.id);
+      if (dialog.open) dialog.close();
+    }
+    const correct = e.target.closest('[data-correct]');
+    if (correct) {
+      const entry = job(correct.dataset.correct);
+      if (!entry) return;
+      modal(
+        'Correct application record',
+        jobName(entry) +
+          '<p>Remove this submission from your tracker and return the job to Saved jobs? This cannot change any employer records.</p>',
+        cancel + '<button class="btn danger" id="undoApplied">Return to saved</button>',
+      );
+      el('undoApplied').onclick = async () => {
+        delete entry.confirmedAt;
+        entry.approved = false;
+        await mark(entry, 'saved');
+        dialog.close();
+        home('applied');
+      };
+    }
+  },
+  true,
+);
+function askReturned() {
+  if (document.hidden || sample || dialog.open || el('aiPanel')?.open || studio.active() || searching)
+    return;
+  const items = [...returning]
+    .map(job)
+    .filter((j) => j && !j.confirmedAt && !Object.hasOwn(milestones, j.stage) && j.stage !== 'archived');
+  if (!items.length) return;
+  returning.clear();
+  modal(
+    items.length === 1 ? 'Did you submit this application?' : 'Which applications did you submit?',
+    `<p>Only check jobs you personally submitted on the employer’s website. Unchecked jobs keep their current stage.</p>${items.map((j) => `<label class="check"><input type="checkbox" name="sentByMe" value="${esc(j.id)}">${jobName(j)}</label>`).join('')}`,
+    act('close', 'Not yet') +
+      '<button id="recordApplied" class="btn primary" disabled>Confirm submitted jobs</button>',
+  );
+  dialog
+    .querySelectorAll('[name=sentByMe]')
+    .forEach(
+      (input) => (input.onchange = () => (el('recordApplied').disabled = !checked('sentByMe').length)),
+    );
+  el('recordApplied').onclick = async (e) => {
+    e.target.disabled = true;
+    const ids = checked('sentByMe');
+    for (const j of items.filter((x) => ids.includes(x.id))) {
+      j.approved = false;
+      session = session.filter((s) => s.j !== j);
+      await mark(j, 'applied');
+    }
+    dialog.close();
+    home('applied');
+  };
+}
+window.addEventListener('focus', () => setTimeout(askReturned, 150));
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) setTimeout(askReturned, 150);
+});

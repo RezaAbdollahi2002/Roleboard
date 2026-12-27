@@ -1,9 +1,33 @@
+import { intent } from './builder.js';
+import { downloadStudy, studyMessage, studyReady, forgetStudy } from './study.js';
 import { ai, authorization, modelList, validModel } from './intelligence.js';
 import { icon as I } from './icons.js';
 import { createVoice, micIcon, speechOptions, bindSpeech, resetSpeech } from './voice.js';
 
 // Kept in one place for both offline help and grounding connected answers.
 export const guide = [
+  [
+    /schedule|recurring|weekly|daily/i,
+    'Open Search schedule, choose New schedule, set your local time, days, filters and sources, then save. The cloud checks due searches about every 15 minutes. Return in this browser to review the results.',
+  ],
+  [
+    /gmail|inbox|notification|bell/i,
+    'Open the notification bell, then Connect Gmail. Enter your Google web client ID only in the connection dialog. Roleboard proposes changes based on matching subjects. Confirm each stage yourself.',
+  ],
+  [
+    /library|audiobook|reading/i,
+    'In Library, search by title or author, add a book and assign a category. Attach your own PDF or audio and choose Read & listen. Selectable text needs an installed voice.',
+  ],
+  [
+    /learn ai|quiz|game|news/i,
+    'Open Learn AI to try the threshold game, take a quiz, study short lessons or check AI news.',
+  ],
+  [/theme|appearance|dark mode/i, 'Open My profile and choose a theme under Appearance.'],
+  [
+    /candidate|widget|feature|checklist|counter/i,
+    'Ask me to build your candidate page or add a checklist, notes or a counter to a page. You review each feature before saving it on this device.',
+  ],
+
   [
     /connect|provider|model|openrouter|gpt|ollama|api key|cost|credit|bill|ai settings/i,
     'In AI settings, choose a cloud model through your own OpenRouter account, Browser AI on a supported device, or Ollama in the desktop app. One model serves this tab. Disconnect clears its connection. Paid usage goes to your own account.',
@@ -30,11 +54,11 @@ export const guide = [
   ],
   [
     /résumé|resume|tailor|profile|draft|pdf|docx|experience/i,
-    'In My profile, load a résumé or paste text and verify your facts. Open a job and choose Tailor résumé. Review wording, unsupported terms and the preview score. Check the accuracy box before Approve draft. You can also download text or print a PDF.',
+    'In Résumés, load a résumé or paste text and verify your facts. Open a job and choose Tailor résumé. Review wording, unsupported terms and the preview score. Check the accuracy box before Approve draft. You can also download text or print a PDF.',
   ],
   [
     /apply|application|submit|track|stage|parallel|approval|employer form/i,
-    'In Applications, check approved drafts and choose Prepare selected. Roleboard prepares separate local reviews together. Only you submit on employer sites. Use Update stage to record progress. That sets the suggested round in Interview prep.',
+    'In Agent desk, check approved drafts and choose Prepare selected. Roleboard prepares separate local reviews together. Only you submit on employer sites. Use Update stage to record progress. That sets the suggested round in Interview prep.',
   ],
   [
     /report|export|chart|latency|timing|csv/i,
@@ -42,7 +66,7 @@ export const guide = [
   ],
   [
     /find|search|\bboard|source|salary|hybrid|remote|lever|ashby|greenhouse|filter|location|job|company|companies/i,
-    'In Find jobs, choose role families, titles and any pay, location or workplace preferences. Select Greenhouse, Ashby or Lever and enter employer board names. Choose Search boards. Check unknowns and conflicts in the results. Use Job sources to edit your preferences.',
+    'In Find jobs, choose role families, titles and any pay, location or workplace preferences. Select seniority levels and pick Jobicy or enter board names for Greenhouse, Ashby or Lever. Choose Search boards. Check unknowns and conflicts in the results. Use Job sources to edit your preferences.',
   ],
   [
     /start|begin|sample|first|guide|workspace|hello|hi\b|help|how.*work/i,
@@ -55,7 +79,7 @@ export function lookupHelp(question) {
     'I can help with finding jobs, importing a link, scoring, drafts, applications, interviews, privacy and AI settings. Try “How do I import a job?” or connect a model for more flexible questions.'
   );
 }
-export function createAssistant({ esc, screen, runtime, onChange, inInterview }) {
+export function createAssistant({ builder, esc, screen, runtime, onChange, inInterview }) {
   const panel = document.createElement('dialog');
   panel.id = 'aiPanel';
   panel.setAttribute('aria-labelledby', 'panelHeading');
@@ -287,31 +311,62 @@ export function createAssistant({ esc, screen, runtime, onChange, inInterview })
   function badge() {
     return `<div class="between"><span class="model-label">${esc(ai.state()?.label || 'Built-in help · No AI connected')}</span><button class="linkbtn" id="toModel">AI settings</button></div>`;
   }
-  function chat() {
+  function chat(entry = null) {
+    const study = entry === 'study',
+      building = typeof entry === 'string' && !study;
+    const local = study || building;
+    const first = study
+      ? studyMessage()
+      : building
+        ? builder.start(entry)
+        : 'I can walk you through Roleboard. What would you like to do?';
+    const conversation = local ? [] : history;
+
     const connected = !!ai.state();
     const signal = open(
-      'Ask Roleboard',
-      `${badge()}
+      study ? 'Interview study guide' : building ? 'Build with Roleboard' : 'Ask Roleboard',
+      `${local ? '<small>Guided setup · Your answers stay out of model chat.</small>' : badge()}
    <div class="thread" id="messages" role="log" aria-label="Chat history" aria-live="polite"></div>
-   <div class="choices" id="suggestions">${['How do I find jobs?', 'Explain the scores', 'Practice an interview', 'Connect my model'].map((x) => `<button class="btn small">${x}</button>`).join('')}</div>
-   <form id="chatForm" class="composer"><input id="askText" type="text" autocomplete="off" maxlength="1200" aria-label="Ask about Roleboard" placeholder="Ask about Roleboard…">
+   <div class="choices" id="suggestions">${['Build my candidate page', 'Add a page feature', 'Interview study guide', 'How do I find jobs?', 'Explain the scores', 'Practice an interview', 'Connect my model'].map((x) => `<button class="btn small">${x}</button>`).join('')}</div>
+   ${building ? '<button id="commitBuild" hidden class="btn primary">' + (entry.startsWith('candidate') ? 'Save candidate page' : 'Add feature') + '</button>' : ''}
+   ${study && studyReady() ? '<div class="actions"><button id="studyFile" class="btn primary">Download study guide</button><button id="clearStudy" class="linkbtn">Forget practice</button></div>' : ''}
+   <form id="chatForm" ${study ? 'hidden' : ''} class="composer"><input id="askText" type="text" autocomplete="off" maxlength="1200" aria-label="Ask about Roleboard" placeholder="${building ? 'Your answer…' : 'Ask about Roleboard…'}">
    <button id="chatMic" class="btn" type="button" aria-label="Speak a question">${micIcon}</button>
    <button class="btn primary" id="send" aria-label="Send question">${I('SendHorizontal', 18)}</button></form>
    <small id="chatStatus" role="status"></small>
-   <div class="between"><label class="check"><input type="checkbox" id="readBack" ${read ? 'checked' : ''}>Read replies aloud</label><button id="forget" class="linkbtn">Clear chat</button></div>
+   <div class="between"><label class="check"><input type="checkbox" id="readBack" ${read ? 'checked' : ''}>Read replies aloud</label><button id="forget" class="linkbtn">${local ? 'Back to chat' : 'Clear chat'}</button></div>
    ${speechOptions(ai, 'chatVoice')}
-   <small>${connected ? 'Your model receives the current page name and recent messages in this chat.' : 'Built-in help looks up instructions on this device.'} Keep credentials and personal details out of chat.</small>`,
+   <small>${local ? 'Voice uses your selected speech services. Use typing to keep your replies on this device.' : connected ? 'Your model receives the current page name and recent messages in this chat.' : 'Built-in help looks up instructions on this device.'} Keep credentials and personal details out of chat.</small>`,
       'chat',
     );
-    at('toModel').onclick = () => {
-      if (inInterview()) {
-        status('End the current interview before changing models.');
-        return;
-      }
-      settings(chat);
-    };
+    if (study && studyReady()) {
+      at('studyFile').onclick = downloadStudy;
+      at('clearStudy').onclick = () => {
+        forgetStudy();
+        panel.close();
+        if (document.getElementById('saveNotes')) builder.home('practice');
+      };
+    }
+    if (building)
+      at('commitBuild').onclick = () => {
+        try {
+          const target = builder.save();
+          panel.close();
+          builder.home(target);
+        } catch {
+          status('Unable to save. Check browser storage settings.');
+        }
+      };
+    if (!local)
+      at('toModel').onclick = () => {
+        if (inInterview()) {
+          status('End the current interview before changing models.');
+          return;
+        }
+        settings(chat);
+      };
     at('forget').onclick = () => {
-      clear();
+      if (!local) clear();
       chat();
     };
     bindSpeech('chatVoice', (type) => {
@@ -326,15 +381,16 @@ export function createAssistant({ esc, screen, runtime, onChange, inInterview })
     function draw() {
       const thread = at('messages');
       thread.innerHTML =
-        `<div class="bubble">I can walk you through Roleboard. What would you like to do?</div>` +
-        history
+        `<div class="bubble">${esc(first)}</div>` +
+        conversation
           .map(
             ([who, t]) =>
               `<div class="bubble ${who === 'You' ? 'mine' : ''}"><b>${who}</b>${esc(t)}</div>`,
           )
           .join('');
       thread.scrollTop = thread.scrollHeight;
-      at('suggestions').hidden = history.length > 0;
+      at('suggestions').hidden = local || conversation.length > 0;
+      if (building) at('commitBuild').hidden = !builder.ready();
     }
     function controls() {
       at('chatMic').disabled = chatPending;
@@ -352,23 +408,31 @@ export function createAssistant({ esc, screen, runtime, onChange, inInterview })
       text = text.trim().slice(0, 1200);
       if (!text || chatPending || voice.busy() || signal.aborted) return;
       voice.cancel();
+      const action = !local && intent(text);
+      if (action) {
+        if (inInterview())
+          return status('End your interview before opening the builder or study guide.');
+        return chat(action);
+      }
       chatPending = true;
       controls();
       at('askText').value = '';
-      history.push(['You', text]);
-      history = history.slice(-30);
+      conversation.push(['You', text]);
+      if (conversation.length > 30) conversation.shift();
       draw();
       status('Thinking…');
       try {
-        const reply = connected
-          ? await ai.ask(
-              'guide',
-              { guide: guide.map((g) => g[1]), screen: screen(), conversation: history.slice(-7) },
-              signal,
-            )
-          : lookupHelp(text);
+        const reply = building
+          ? builder.reply(text)
+          : connected
+            ? await ai.ask(
+                'guide',
+                { guide: guide.map((g) => g[1]), screen: screen(), conversation: history.slice(-7) },
+                signal,
+              )
+            : lookupHelp(text);
         if (signal.aborted) return;
-        history.push([connected ? 'Roleboard' : 'Guide', reply]);
+        conversation.push([connected && !local ? 'Roleboard' : 'Guide', reply]);
         draw();
         status('');
         if (read && !document.hidden)
@@ -428,7 +492,8 @@ export function createAssistant({ esc, screen, runtime, onChange, inInterview })
       });
     };
     draw();
-    at('askText').focus();
+    if (!study) at('askText').focus();
+    if (local && read) voice.speak(first, { start() {}, end() {}, error: status });
   }
   function advise({ name, task, info, data }) {
     const model = ai.state();

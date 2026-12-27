@@ -1,3 +1,4 @@
+import { keepPractice, summarize, forgetStudy } from './study.js';
 import { ai, findRoles, spokenResponse } from './intelligence.js';
 import { rounds, defaultRound, topics, inferTrack, script, coach } from './interview.js';
 import { createCamera, createVoice, micIcon, speechOptions, bindSpeech } from './voice.js';
@@ -14,6 +15,7 @@ const plans = {
 };
 export function createStudio({
   state,
+  studyChat,
   calculate,
   stageName,
   esc,
@@ -62,6 +64,7 @@ export function createStudio({
     live = null;
   }
   function reset() {
+    forgetStudy();
     close();
     job = null;
     query = '';
@@ -218,6 +221,7 @@ export function createStudio({
   <div class="line"></div>
   ${speechOptions(ai, 'setupVoice')}
   <label class="check"><input type="checkbox" id="withVideo" ${wantsVideo ? 'checked' : ''}>Turn on my camera when I start</label>
+  <label class="check"><input type="checkbox" id="recapOpt">Summarize after practice</label><small>Get a local summary of questions and answers. With a connected model, this also requests feedback using your interview transcript.</small>
   <small>Only you see the camera preview. Roleboard never records or sends video.</small>
   </section>
   <section class="block joinbox"><div class="personTile interviewer" data-phase="ready"><div class="orbit"></div>${portrait()}<div class="tile-label">Ari · Interviewer</div><div class="indicator"><i></i>Ready</div></div>
@@ -246,6 +250,7 @@ export function createStudio({
     live = {
       model,
       prompts,
+      recap: el('recapOpt').checked,
       index: 0,
       follow: false,
       history: [],
@@ -271,6 +276,7 @@ export function createStudio({
     <button class="btn" id="skip">Skip question</button></div>
    <div class="between"><small class="model-label">${esc(model?.label || 'Guided practice')} · Voice answers only</small>
     <button id="changeSpeech" class="linkbtn">Speech settings</button></div>
+   <button class="btn small" role="switch" id="inRecap" aria-checked="${live.recap}">Summary ${model ? 'with my model' : 'on this device'} · <span id="recapMode">${live.recap ? 'On' : 'Off'}</span></button>
    <div id="inRoom" hidden>${speechOptions(ai, 'inRoomVoice')}</div>
    </section>`;
     bindSpeech('inRoomVoice', (type) => {
@@ -282,6 +288,7 @@ export function createStudio({
     });
     el('changeSpeech').onclick = () => (el('inRoom').hidden = !el('inRoom').hidden);
     el('cameraToggle').onclick = toggleVideo;
+    el('inRecap').onchange = (e) => (live.recap = e.target.checked);
     el('leave').onclick = () => end();
     el('skip').onclick = () => {
       cancel();
@@ -413,6 +420,7 @@ export function createStudio({
   function end(note = '') {
     const p = live;
     close();
+    keepPractice(p);
     const answers = p.history.filter(([who]) => who === 'You').length;
     el('main').innerHTML =
       title(
@@ -422,15 +430,22 @@ export function createStudio({
       ) +
       `<section class="block pad stack"><div class="between"><h2>${answers} spoken answer${answers === 1 ? '' : 's'}</h2>
   <button class="btn" id="saveNotes">${I('Download', 16)}Save notes</button></div>
-  <p class="notes" id="summaryNote" role="status">Camera and microphone off. Notes are cleared when you leave this page.</p>
-  ${p.history.map(([who, t]) => `<div class="transcript"><b>${who}</b><p>${esc(t)}</p></div>`).join('') || '<p>No answers recorded. Try again when ready.</p>'}
-  <div id="recap" aria-live="polite"></div>
+  <p class="notes" id="summaryNote" role="status">Camera and microphone off. This tab keeps your latest practice for study. Reload to clear it.</p>
+  <div id="recap" aria-live="polite"></div><button class="btn soft" id="studyChat">${I('Sparkles', 17)}Ask chatbot for a study document</button>
+  <details ${!p.recap ? 'open' : ''}><summary>Interview transcript</summary>${p.history.map(([who, t]) => `<div class="transcript"><b>${who}</b><p>${esc(t)}</p></div>`).join('') || '<p>No answers recorded. Try again when ready.</p>'}
+  </details>
   ${p.model && answers ? '<button id="debrief" class="btn">Get a summary from my model</button>' : ''}
   </section>${resources()}`;
     el('retry').onclick = show;
+    el('studyChat').onclick = () => {
+      voice.cancel();
+      studyChat();
+    };
+    const localSummary = summarize(p.history);
+    if (p.recap) el('recap').textContent = localSummary;
     el('saveNotes').onclick = () =>
       download('Practice-notes.txt', p.history.map(([a, b]) => a + ' · ' + b).join('\n\n'));
-    if (note && !document.hidden && !document.querySelector('dialog[open]'))
+    if (!p.recap && note && !document.hidden && !document.querySelector('dialog[open]'))
       voice.speak(note, { start() {}, end() {}, error() {} });
     if (el('debrief'))
       el('debrief').onclick = async () => {
@@ -440,7 +455,7 @@ export function createStudio({
         }
         const ctrl = (abort = new AbortController());
         el('debrief').disabled = true;
-        el('recap').textContent = 'Preparing feedback…';
+        el('recap').textContent = (p.recap ? localSummary + '\n\n' : '') + 'Preparing model feedback…';
         try {
           const t = await ai.ask('recap', { ...p.context, history: p.history }, ctrl.signal);
           if (ctrl.signal.aborted) return;
@@ -452,10 +467,11 @@ export function createStudio({
         } catch (e) {
           if (!ctrl.signal.aborted) {
             el('debrief').disabled = false;
-            el('recap').textContent = e.message;
+            el('recap').textContent = localSummary + '\n\n' + e.message;
           }
         }
       };
+    if (p.recap && el('debrief')) el('debrief').click();
   }
   return { show, pick, close, reset, pause, active: () => !!live };
 }
