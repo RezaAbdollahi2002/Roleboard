@@ -1,0 +1,1 @@
+"""Roleboard desktop adapter."""
