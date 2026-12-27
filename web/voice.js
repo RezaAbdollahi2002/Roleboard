@@ -9,9 +9,16 @@ const notes = {
     'Sends each audio answer to Whisper through your OpenRouter account. Transcription may cost extra.',
 };
 const choices = { chat: 'local', interview: 'local' };
+const output = { chat: 'local', interview: 'local' };
+const outputNotes = {
+  local: 'Uses an installed English voice. If none is available, try Browser voice.',
+  browser: 'Your browser may send the text it reads to its voice service.',
+  router:
+    'Sends reply text to Voxtral via your OpenRouter account. Each spoken reply or replay may cost credits.',
+};
 const channelFor = (id) => (id === 'chatVoice' ? 'chat' : 'interview');
 export function resetSpeech() {
-  choices.chat = choices.interview = 'local';
+  choices.chat = choices.interview = output.chat = output.interview = 'local';
 }
 export function speechOptions(ai, id) {
   const modes = [
@@ -22,10 +29,25 @@ export function speechOptions(ai, id) {
   const group = channelFor(id);
   if (!modes.some(([key]) => key === choices[group])) choices[group] = 'local';
   const choice = choices[group];
-  return `<div class="stack tight voice-setting"><label>Speech recognition<select id="${id}">${modes.map(([k, v]) => `<option value="${k}" ${k === choice ? 'selected' : ''}>${v}</option>`).join('')}</select></label><small id="${id}Info">${notes[choice]}</small></div>`;
+  const speakers = [
+    ['local', 'On this device'],
+    ['browser', 'Browser voice'],
+  ];
+  if (ai.state()?.provider === 'router') speakers.push(['router', 'Voxtral · OpenRouter']);
+  else if (output[group] === 'router') output[group] = 'local';
+  const selected = output[group];
+  return `<div class="stack tight voice-setting"><label>Speech recognition<select id="${id}">${modes.map(([k, v]) => `<option value="${k}" ${k === choice ? 'selected' : ''}>${v}</option>`).join('')}</select></label><small id="${id}Info">${notes[choice]}</small>
+    <label>Read-aloud voice<select id="${id}Out">${speakers.map(([k, v]) => `<option value="${k}" ${k === selected ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+    <small id="${id}OutInfo">${outputNotes[selected]}</small></div>`;
 }
 export function bindSpeech(id, change) {
   const menu = document.getElementById(id);
+  const speaker = document.getElementById(id + 'Out');
+  speaker.onchange = () => {
+    const key = (output[channelFor(id)] = speaker.value);
+    document.getElementById(id + 'OutInfo').textContent = outputNotes[key];
+    change?.('output');
+  };
   menu.onchange = () => {
     const choice = (choices[channelFor(id)] = menu.value);
     document.getElementById(id + 'Info').textContent = notes[choice];
@@ -92,13 +114,24 @@ const reasons = {
   network: 'Speech recognition could not connect. Try another speech option.',
   'language-not-supported': noLocal,
 };
-export function createVoice(ai) {
+export function createVoice(ai, channel = 'interview') {
   globalThis.speechSynthesis?.getVoices();
-  let active,
+  let playback,
+    active,
     speaking = false,
     counter = 0;
   function cancel() {
     ++counter;
+    if (playback) {
+      const previous = playback;
+      playback = null;
+      previous.abort.abort();
+      if (previous.audio) {
+        previous.audio.pause();
+        previous.audio.removeAttribute('src');
+      }
+      if (previous.url) URL.revokeObjectURL(previous.url);
+    }
     if (speaking) {
       speaking = false;
       globalThis.speechSynthesis?.cancel();
@@ -117,12 +150,42 @@ export function createVoice(ai) {
     }
     stopTracks(s.stream);
   }
-  function speak(text, { start, end, error }) {
+  async function speak(text, { start, end, error, loading }) {
     cancel();
     const t = counter,
       engine = globalThis.speechSynthesis;
+    if (output[channel] === 'router') {
+      const play = (playback = { abort: new AbortController() });
+      const fail = (m) => {
+        if (t === counter) {
+          cancel();
+          error(m);
+        }
+      };
+      try {
+        loading?.();
+        const clip = await ai.readAloud(text, play.abort.signal);
+        if (t !== counter) return;
+        play.url = URL.createObjectURL(clip);
+        const audio = (play.audio = new Audio(play.url));
+        audio.onplaying = () => {
+          if (t === counter) start();
+        };
+        audio.onended = () => {
+          if (t === counter) {
+            cancel();
+            end();
+          }
+        };
+        audio.onerror = () => fail('Unable to play audio. Change the read-aloud voice.');
+        await audio.play();
+      } catch (e) {
+        fail(e.name === 'NotAllowedError' ? 'Enable audio playback for this site.' : e.message);
+      }
+      return;
+    }
     if (!engine || !globalThis.SpeechSynthesisUtterance) {
-      error('Read-aloud is unavailable in this browser.');
+      error('Browser audio is unavailable. Try a cloud read-aloud voice.');
       return;
     }
     const line = new SpeechSynthesisUtterance(text);
@@ -130,11 +193,15 @@ export function createVoice(ai) {
     line.rate = 1;
     const voices = engine.getVoices(),
       local = voices.find((v) => v.localService && v.lang.toLowerCase().startsWith('en'));
-    if (!local) {
-      error('Install a local English voice to hear replies.');
+    if (output[channel] === 'local' && !local) {
+      error('No local English voice found. Change Read-aloud voice and press Replay.');
       return;
     }
-    line.voice = local;
+    if (output[channel] === 'local') line.voice = local;
+    else {
+      const browserVoice = voices.find((v) => !v.localService && v.lang.toLowerCase().startsWith('en'));
+      if (browserVoice) line.voice = browserVoice;
+    }
     speaking = true;
     line.onstart = () => {
       if (counter === t) start();

@@ -99,6 +99,7 @@ export function createStudio({
     el('micBtn').classList.toggle('recording', voice.busy());
     el('replay').disabled = status === 'thinking' || !live.question;
     el('inRoomVoice').disabled = voice.busy() || status === 'thinking';
+    el('inRoomVoiceOut').disabled = el('inRoomVoice').disabled;
   }
   function caption(text) {
     if (el('caption')) el('caption').textContent = text;
@@ -272,7 +273,13 @@ export function createStudio({
     <button id="changeSpeech" class="linkbtn">Speech settings</button></div>
    <div id="inRoom" hidden>${speechOptions(ai, 'inRoomVoice')}</div>
    </section>`;
-    bindSpeech('inRoomVoice', () => caption('Press Answer to speak, then Finish answer.'));
+    bindSpeech('inRoomVoice', (type) => {
+      if (type === 'output') {
+        voice.cancel();
+        phase('ready');
+        caption('Use Replay to hear this question with the new voice.');
+      } else caption('Press Answer to speak, then Finish answer.');
+    });
     el('changeSpeech').onclick = () => (el('inRoom').hidden = !el('inRoom').hidden);
     el('cameraToggle').onclick = toggleVideo;
     el('leave').onclick = () => end();
@@ -305,10 +312,15 @@ export function createStudio({
       return;
     }
     voice.speak(text, {
-      start: () => phase('speaking'),
+      loading: () => caption('Preparing audio…'),
+      start: () => {
+        phase('speaking');
+        caption('Press Answer to speak, then Finish answer.');
+      },
       end: () => phase('ready'),
       error: (m) => {
         phase('ready');
+        el('inRoom').hidden = false;
         caption(m + ' Press Answer to speak.');
       },
     });

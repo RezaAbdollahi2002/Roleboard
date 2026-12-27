@@ -54,7 +54,7 @@ const headers = (token) => ({
   'Content-Type': 'application/json',
   ...(token ? { Authorization: 'Bearer ' + token } : {}),
 });
-async function request(url, options) {
+async function request(url, options, format = 'json') {
   let r;
   try {
     r = await fetch(url, {
@@ -81,6 +81,7 @@ async function request(url, options) {
       }[r.status] || 'Model service returned an error. Please try again.',
     );
   try {
+    if (format === 'audio') return await r.blob();
     return await r.json();
   } catch {
     throw Error('The model returned an unreadable response.');
@@ -246,7 +247,31 @@ export function makeConnection() {
     if (typeof r.text !== 'string' || !r.text.trim()) throw Error('No words were heard. Try again.');
     return r.text.trim().slice(0, 3500);
   }
-  return { state, disconnect, set, ask, connectRouter, changeRouterModel, transcribe };
+  async function readAloud(text, signal) {
+    const current = selection;
+    if (!token || current?.provider !== 'router')
+      throw Error('Connect OpenRouter to use cloud read-aloud.');
+    const clip = await request(
+      endpoint + '/audio/speech',
+      {
+        method: 'POST',
+        headers: headers(token),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(25000)]),
+        body: JSON.stringify({
+          model: 'mistralai/voxtral-mini-tts-2603',
+          input: text.slice(0, 1800),
+          voice: 'en_paul_neutral',
+          response_format: 'mp3',
+        }),
+      },
+      'audio',
+    );
+    if (signal.aborted || selection !== current) throw Error('Speech canceled.');
+    if (!clip.size || clip.size > 12_000_000 || clip.type.includes('json'))
+      throw Error('No playable audio was returned.');
+    return clip.slice(0, clip.size, 'audio/mpeg');
+  }
+  return { state, disconnect, set, ask, connectRouter, changeRouterModel, transcribe, readAloud };
 }
 export const ai = makeConnection();
 export function findRoles(jobs, term = '') {

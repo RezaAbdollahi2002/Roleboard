@@ -61,7 +61,7 @@ export function createAssistant({ esc, screen, runtime, onChange, inInterview })
   panel.setAttribute('aria-labelledby', 'panelHeading');
   document.body.append(panel);
   const at = (id) => panel.querySelector('#' + id);
-  const voice = createVoice(ai);
+  const voice = createVoice(ai, 'chat');
   let abort,
     channel,
     history = [],
@@ -314,7 +314,12 @@ export function createAssistant({ esc, screen, runtime, onChange, inInterview })
       clear();
       chat();
     };
-    bindSpeech('chatVoice');
+    bindSpeech('chatVoice', (type) => {
+      if (type === 'output' && !voice.busy()) {
+        voice.cancel();
+        status('');
+      }
+    });
     const status = (t) => {
       if (!signal.aborted) at('chatStatus').textContent = t;
     };
@@ -337,6 +342,7 @@ export function createAssistant({ esc, screen, runtime, onChange, inInterview })
       at('chatMic').setAttribute('aria-label', voice.busy() ? 'Finish speaking' : 'Speak a question');
       at('send').disabled = chatPending || voice.busy();
       at('chatVoice').disabled = voice.busy();
+      at('chatVoiceOut').disabled = voice.busy() || chatPending;
       at('suggestions')
         .querySelectorAll('button')
         .forEach((x) => (x.disabled = voice.busy()));
@@ -366,7 +372,12 @@ export function createAssistant({ esc, screen, runtime, onChange, inInterview })
         draw();
         status('');
         if (read && !document.hidden)
-          voice.speak(reply, { start: () => status('Speaking…'), end: () => status(''), error: status });
+          voice.speak(reply, {
+            loading: () => status('Preparing audio…'),
+            start: () => status('Speaking…'),
+            end: () => status(''),
+            error: status,
+          });
       } catch (e) {
         if (!signal.aborted) {
           status(e.message);
