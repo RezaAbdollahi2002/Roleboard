@@ -2,9 +2,11 @@
 
 **A local-first workspace for finding jobs, checking résumé evidence and practicing interviews.** Search public employer boards in parallel, inspect each score and decide which drafts to prepare. The applicant controls submission.
 
-[Getting started](#getting-started) · [Scoring](#scoring) · [Interview practice](#interview-practice) · [Desktop helper](#desktop-helper) · [Engineering notes](#engineering-notes)
+[Open Roleboard](https://roleboard-job-desk.simonabdollahi.chatgpt.site/) · [Getting started](#getting-started) · [Your AI connection](#your-ai-connection) · [Scoring](#scoring) · [Interview practice](#interview-practice) · [Desktop helper](#desktop-helper) · [Engineering notes](#engineering-notes)
 
 ## Getting started
+
+Try the public website with sample jobs, or use the desktop version for local Ollama models.
 
 Run the Python app on your computer with Python 3.12 and Node.js 24. The Node dependency supplies a local PDF reader. Without it, text and DOCX import still work.
 
@@ -56,13 +58,27 @@ This is a transparent vocabulary baseline. It can misread context, negation or s
 
 Tailoring reorders related bullets, highlights relevant skills and inserts verified evidence. It produces editable text and keeps the original intact. Dates, accomplishments and numerical claims still require your review.
 
+## Your AI connection
+
+Open **AI settings** in the sidebar. Each tab starts disconnected. Roleboard includes no shared inference account. You can search, score and prepare drafts without one. **Ask Roleboard** supports typed questions, microphone input and read-aloud replies. When disconnected it uses a searchable guide. With AI connected, the guide, current page name and recent chat messages go to that model.
+
+| Choice | How to connect | Processing |
+| --- | --- | --- |
+| Cloud | Search the OpenRouter catalog or enter a provider/model ID. Choose **Connect with OpenRouter**, authorize your own account in the new tab and return to Roleboard. Review your credit limit and expiration first. | Direct browser requests to OpenRouter and your chosen model provider. Check their pricing and retention terms. |
+| Browser AI | Select **Browser AI** and connect on a browser that offers the LanguageModel API. A model download may be required. | In the browser on compatible devices. |
+| Ollama | Run [Ollama](https://ollama.com/) with cloud features disabled. Check `ollama list`, run the Python app above and choose an installed local model under **AI settings → Ollama** on localhost. | The desktop service checks the installed list for each request and contacts only loopback port 11434. The public site has no Ollama bridge. |
+
+Cloud authorization uses [OpenRouter PKCE](https://openrouter.ai/docs/guides/overview/auth/oauth) and a one-time, state-checked response between tabs. The original tab keeps its connection in memory. Reloading or disconnecting clears it locally. Revoke an issued key in your provider account if needed. Never put a key in chat or a résumé.
+
+Use **Suggest related titles**, **Explain this job**, **Suggest résumé edits**, **Application checklist** and **Explain report** to ask the same model about different tasks. Each action previews its input before you send it. The résumé action can include your entire original résumé and verified facts. Only aggregate counts go to the report tool. Verify any wording yourself. A model cannot change scores, approve drafts or submit applications.
+
 ## Interview practice
 
-The tracker proposes role fit, recruiter screening, a technical round, a final interview or an offer conversation. Override the round or job family as needed. Each track includes a problem, follow-up questions, a study note, a video, a text reference and a book. Answers and feedback stay in the session unless you download notes.
-
-- **Start practice** uses an adaptive script. It checks features of the answer such as a concrete outcome or verification step. It cannot certify technical correctness.
-- **Use local AI** can run an on-device browser model where supported. If the browser offers a download, the app asks first. For Python, start a local [Ollama](https://ollama.com/) service, check `ollama list` and set `ROLEBOARD_MODEL` to an installed local model name before starting Uvicorn. Use `$env:ROLEBOARD_MODEL="model-name"` in PowerShell or `export ROLEBOARD_MODEL="model-name"` in a POSIX shell. Use a local model with cloud features disabled. The Python API contacts loopback port 11434. Failed inference falls back to guided feedback.
-- Voice input uses on-device English dictation only. Read-aloud requires an available local English voice. Text always works.
+1. Open **Interview prep**. Search by job title, company or location and choose a result. Jobs must have details. Archived jobs and links awaiting details are excluded. The tracker suggests a round based on your stage. You can override the round and role family. Each track has a study note, video, text and book.
+2. Choose a speech option. On-device English may require a language pack. Browser speech may send microphone audio to a browser service. Optional Whisper sends audio clips through your own OpenRouter account for transcription and may cost extra. This choice is independent of the interview model. Use a local English system voice for spoken replies.
+3. Leave the camera checked for a mirrored live preview or disable it before starting. You can switch it off in the room. Roleboard never records video or sends camera frames. The microphone opens when you choose **Answer**. Speak, then choose **Finish answer**. There is no typed response field. A turn is limited to two minutes or less if your speech service ends it sooner.
+4. Ari asks three main questions with a follow-up after the first answer. With AI connected, starting shares the role, job description, focus, selected skill and spoken answer transcripts with that model. Guided practice uses scripted questions and rule-based feedback when disconnected. A failed inference is flagged and uses a guided prompt. Both modes support replay and skipping.
+5. End the interview to see your notes. You can request a summary from the connected model and download notes before leaving. Roleboard excludes audio, video and transcripts from workspace storage and sync. Switching tabs stops capture. Microphone, camera and speech availability depend on your device and browser permissions.
 
 ## Desktop helper
 
@@ -80,13 +96,14 @@ Employer pages can capture contact data as soon as a field changes. The helper h
 | Component | Responsibility |
 | --- | --- |
 | [Browser](web) | Local document extraction, matching, chart filters, exports, interview state and approval checks |
+| [AI and voice](web/intelligence.js) | Per-tab model connections, request cancellation, contextual prompts and separate opt-in transcription |
 | [Search worker](web/parse-worker.js) | Normalizes provider formats and parses requirements off the UI thread |
 | [FastAPI](desktop/main.py) | Async read-only job retrieval with in-flight request sharing, bounded caching and optional local inference |
 | [Hosted worker](worker/index.js) | Same browser client, allowlisted public feeds and optional account-scoped status sync |
 | [Database](drizzle/0000_status.sql) | Owner and job key, status, score and update time |
 | [Desktop companion](companion/agent.js) | Concurrent tasks with exact destination checks, field constraints and failure isolation |
 
-The scheduler runs up to four board requests concurrently. Failed sources appear in the report without discarding successful responses. Feeds have deadlines and a 10 MB response cap. Job IDs or canonical posting links merge duplicates. Inspected postings, documents and scoring stay in the browser. The app has no employer submission endpoint.
+The scheduler runs up to four board requests concurrently. Failed sources appear in the report without discarding successful responses. Feeds have deadlines and a 10 MB response cap. Job IDs or canonical posting links merge duplicates. Scoring and document storage stay in the browser. Optional AI and speech features use the connections above. The app has no employer submission endpoint.
 
 ### Privacy and deployment
 
@@ -105,7 +122,7 @@ python -m unittest discover -s tests -v
 node scripts/benchmark.mjs
 ```
 
-Tests cover provider normalization, score integrity, URL boundaries, CSV handling, concurrent failures, owner isolation, local model fallback and the helper's interaction limits. They use synthetic records and mocked network services. The benchmark times 20 batches of 1,000 pre-parsed fictional roles after three warmups. Compare median and p95 results on the same machine. Actual retrieval, parsing and rendering are separate costs. Use the in-app search report to inspect live provider latency.
+Tests cover provider normalization, score integrity, URL boundaries, CSV handling, concurrent failures, owner isolation, personal model isolation, authorization callback checks, local inference boundaries, canceled microphone and camera streams and the helper's interaction limits. They use synthetic records and mocked network services. The benchmark times 20 batches of 1,000 pre-parsed fictional roles after three warmups. Compare median and p95 results on the same machine. Actual retrieval, parsing and rendering are separate costs. Use the in-app search report to inspect live provider latency.
 
 ### Next experiments
 
