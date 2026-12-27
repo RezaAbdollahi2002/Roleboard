@@ -1,14 +1,8 @@
 import { device } from './storage.js';
-import {
-  rounds,
-  milestones,
-  defaultRound,
-  topics,
-  inferTrack,
-  script,
-  coach,
-  coachPrompt,
-} from './interview.js';
+import { milestones } from './interview.js';
+import { ai } from './intelligence.js';
+import { createAssistant } from './assistant.js';
+import { createStudio } from './studio.js';
 import {
   parsePosting,
   findPosting,
@@ -142,6 +136,7 @@ function notify(text) {
   noticeTimer = setTimeout(() => (n.hidden = true), 4300);
 }
 function modal(title, body, actions = '', drawer = false) {
+  studio.pause();
   dialog.className = drawer ? 'drawer' : '';
   dialog.innerHTML = `<div class="dialoghead between"><h2 id="dialogTitle">${esc(title)}</h2>${symbol('close', 'Close', 'X')}</div><div class="dialogbody stack">${body}<div role="alert" class="error" id="error" hidden></div></div>${actions ? '<div class="dialogfoot">' + actions + '</div>' : ''}`;
   if (!dialog.open) dialog.showModal();
@@ -175,14 +170,15 @@ function cleanFilters() {
   sort = 'score';
 }
 function home(v = 'matches') {
-  stopVoice();
+  studio.close();
   view = v;
   cleanFilters();
   render();
   window.scrollTo(0, 0);
 }
 function real() {
-  practiceState = null;
+  studio.reset();
+  assistant.clear();
   sample = false;
   session = [];
   cache.clear();
@@ -259,12 +255,12 @@ function chrome() {
   ];
   const showName = sample ? 'Sample profile' : profile().name || 'My workspace';
   el('sidebar').innerHTML = `<div class="brand"><img src="/mark.svg" alt="">Roleboard</div>
-  <nav aria-label="Workspace navigation">${navs.map(([id, label, ic, count], i) => `${i === 0 ? '<div class="caption">Workspace</div>' : i === 5 ? '<div class="caption">Preferences</div>' : ''}<button class="nav ${view === id ? 'chosen' : ''}" ${view === id ? 'aria-current="page"' : ''} data-act="nav" data-id="${id}">${I(ic)}${label}${count ? '<span>' + count + '</span>' : ''}</button>`).join('')}</nav>
+  <nav aria-label="Workspace navigation">${navs.map(([id, label, ic, count], i) => `${i === 0 ? '<div class="caption">Workspace</div>' : i === 5 ? '<div class="caption">Preferences</div>' : ''}<button class="nav ${view === id ? 'chosen' : ''}" ${view === id ? 'aria-current="page"' : ''} data-act="nav" data-id="${id}">${I(ic)}${label}${count ? '<span>' + count + '</span>' : ''}</button>`).join('')}<button class="nav" data-act="models">${I('Sparkles', 19)}AI settings${ai.state() ? '<span aria-label="Connected">✓</span>' : ''}</button></nav>
   <div class="sidebottom"><button class="privacy" data-act="privacy"><span class="row">${I('ShieldCheck', 18)} Privacy controls</span><small>${persist ? 'Saved on this device' : 'Documents stay in memory'}</small></button>
   <button class="person" data-act="workspace"><span class="avatar">${sample ? 'AM' : I('UserRound', 18)}</span><span class="flex"><b>${esc(showName)}</b><small>${sample ? 'Demo workspace' : 'Personal workspace'}</small></span>${I('ChevronsUpDown', 16)}</button></div>`;
   el('bar').innerHTML =
     `<div class="row crumb">${symbol('menu', 'Open navigation', 'Menu', '', 'mobile')}<span>Workspace</span>${I('ChevronRight', 15)}<b>${navs.find((n) => n[0] === view)?.[1] || 'Overview'}</b></div>
-  <div class="row actionset">${sample ? `<span class="tag gold">${I('Layers3', 15)}Sample data</span>${act('real', 'My workspace', '', 'btn small')}` : `<button class="tag ${syncOn ? 'mint' : 'violet'}" data-act="privacy">${I(syncOn ? 'Cloud' : 'LockKeyhole', 15)}${syncOn ? 'Status sync on' : 'Device only'}</button>`}${symbol('help', 'How Roleboard works', 'CircleHelp')}</div>`;
+  <div class="row actionset">${sample ? `<span class="tag gold">${I('Layers3', 15)}Sample data</span>${act('real', 'My workspace', '', 'btn small')}` : `<button class="tag ${syncOn ? 'mint' : 'violet'}" data-act="privacy">${I(syncOn ? 'Cloud' : 'LockKeyhole', 15)}${syncOn ? 'Status sync on' : 'Device only'}</button>`}<button class="btn soft small ask-guide" aria-label="Ask Roleboard" title="Ask Roleboard" data-act="chat">${I('Sparkles', 17)}<span>Ask Roleboard</span></button>${symbol('help', 'How Roleboard works', 'CircleHelp')}</div>`;
 }
 function charts(list) {
   const bins = Object.keys(colors)
@@ -439,7 +435,7 @@ function render() {
   else if (view === 'profile') profileView();
   else if (view === 'sources') sources();
   else if (view === 'reports') reports();
-  else if (view === 'practice') practice();
+  else if (view === 'practice') studio.show();
   else queueView();
 }
 
@@ -458,6 +454,7 @@ function searchEditor(p) {
     .map((t) => check('track', t, p.tracks.includes(t), 'selectbox'))
     .join('')}</div>
  ${input('Additional job titles', 'keywords', p.keywords, 'Separate titles with commas')}
+ <div>${tool('search', 'Suggest related titles')}</div>
  ${input('Exclude titles containing', 'exclude', p.exclude, 'Optional, e.g. principal, intern')}
  <div class="two">${input('Preferred locations', 'location', p.location, 'Cities or regions') + input('Minimum annual pay (USD)', 'min', p.min, 'No minimum', 'number', 'min="0"')}</div>
  <div class="stack tight"><b class="formlabel">Work arrangement</b><div class="choices">${modeList.map((m) => check('workmode', m, p.modes.includes(m), 'selectbox')).join('')}</div></div>
@@ -842,6 +839,7 @@ function detail(j) {
  ${!profile().resume ? msg('Add a résumé in My profile to score this role.') : '<p class="notes">Fit measures supported skill mentions. Verify every match, seniority, years of experience, degree and eligibility against the full description.</p>'}
  <div><div class="between mb"><h3>Evidence by requirement</h3>${act('editreq', 'Edit criteria', 'Pencil', 'linkbtn', j.id)}</div>
  ${r.rows.map((v) => `<div class="detailrow">${v.hit ? '<span style="color:var(--green)">' + I('CircleCheck') + '</span>' : '<span style="color:var(--amber)">' + I('CircleHelp') + '</span>'}<div class="flex"><div class="between"><b>${esc(v.key)}</b><small>${v.kind} · ${v.hit ? v.weight : 0}/${v.weight}</small></div><div class="meta">Job · ${esc(v.quote || 'User-defined criterion')}</div><p>${v.hit ? esc((v.before ? 'Résumé · ' : 'Supporting fact · ') + v.hit) : 'No evidence yet. Verify before claiming.'}</p></div></div>`).join('') || '<p>No known criteria detected. Add them manually to score this job.</p>'}</div>
+ <div class="actions">${tool('job', 'Explain this job', j.id)}${tool('application', 'Application checklist', j.id)}</div>
  <details><summary>Full job description</summary><div class="details">${esc(j.description)}</div></details>
  <div class="actions">${safeLink(j)}${act('practice', 'Practice interview', 'AudioLines', 'btn', j.id)}${act('stage', 'Update stage', 'History', 'btn', j.id)}${j.stage !== 'archived' ? act('archive', 'Archive', 'FolderOpen', 'btn', j.id) : act('bookmark', 'Restore', 'Bookmark', 'btn', j.id)}</div>`,
     (['prepared', 'review'].includes(j.stage) || Object.hasOwn(milestones, j.stage)
@@ -911,6 +909,7 @@ function draft(j) {
  ${j.changed ? msg('Your profile or the posting changed. Rebuild this draft or check every edit.', 'warn') : ''}
  <div class="between"><b id="draftScore">Coverage ${pct(r.before)} to ${pct(r.draft)}</b>${act('regenerate', 'Rebuild draft', 'RotateCcw', 'linkbtn', j.id)}</div>
  <details><summary>View original résumé</summary><div class="details">${esc(profile().resume)}</div></details>
+ <div>${tool('resume', 'Suggest résumé edits', j.id)}</div>
  <label>Tailored résumé<textarea id="draftText" rows="13" maxlength="140000">${esc(text)}</textarea></label>
  <div id="flag" role="status" class="notes"></div>
  ${check('verified', 'I reviewed this exact draft for accuracy.', false)}
@@ -980,7 +979,7 @@ function updateSession(s) {
         `<div class="detailrow"><div class="flex"><small>${k}</small><p>${esc(i === 3 ? 'Approved local draft' : v || 'Enter manually')}</p></div>${v ? symbol('copy', 'Copy ' + k, 'Copy', j.id + '|' + i) : ''}</div>`,
     )
     .join('')}
-  ${s.done ? `<div class="stack tight">${s.questions?.length ? '<b>Employer questions for you</b>' + s.questions.map((t) => '<div class="notes">' + esc(t) + '</div>').join('') : ''}${s.note ? '<small>' + esc(s.note) + '</small>' : ''}</div><div class="actions">${safeLink(j)}${act('draft', 'Review résumé', '', 'btn small', j.id)}</div><small>No application has been sent. Enter screening answers on the employer’s page.</small>` : ''}`;
+  ${s.done ? `<div class="stack tight">${s.questions?.length ? '<b>Employer questions for you</b>' + s.questions.map((t) => '<div class="notes">' + esc(t) + '</div>').join('') : ''}${s.note ? '<small>' + esc(s.note) + '</small>' : ''}</div><div class="actions">${safeLink(j)}${tool('application', 'Checklist', j.id)}${act('draft', 'Review résumé', '', 'btn small', j.id)}</div><small>No application has been sent. Enter screening answers on the employer’s page.</small>` : ''}`;
 }
 async function prepare() {
   const ids = checked('prepare');
@@ -1048,7 +1047,7 @@ function reports() {
     title(
       'Reports',
       'Understand search results, coverage and questions to resolve.',
-      act('export', 'Export CSV', 'Download'),
+      tool('report', 'Explain report') + act('export', 'Export CSV', 'Download'),
     ) +
     charts(all) +
     `<div class="stack"><section class="block pad stack"><div class="between"><h2>Latest search</h2>${findStart()}</div>
@@ -1116,12 +1115,12 @@ function exportReport() {
 function privacy() {
   modal(
     'Privacy controls',
-    `${msg('Résumé text, contact information, drafts and job descriptions stay in this browser. Nothing is submitted to employers.', 'ok', 'ShieldCheck')}
+    `${msg('Scoring and draft storage run in your browser. Only you submit to employers.', 'ok', 'ShieldCheck')}
  ${check('storage', 'Remember my personal workspace on this device', persist)}
  <small>Only enable this on your computer. Browser storage is local and readable by anyone who can access this browser profile. Switching it off removes this app’s saved copy here.</small>
  ${runtime.sync ? check('sync', 'Sync job status and fit scores across devices', syncOn) : '<p class="notes">Cloud sync is unavailable in this session.</p>'}
  <small>Sync shares only a hashed posting ID, stage, fit score and timestamp with your private account. Existing synced records are retained if you pause sync. Draft approval is local to the reviewed copy.</small>
- <div class="line"></div><p class="notes">Employer searches send the selected board name to the provider. Search filters and scoring run locally. No cloud AI is required.</p>`,
+ <div class="line"></div><p class="notes">Employer searches send the selected board name to the provider. AI is optional. Using a cloud model sends the indicated content to your account’s provider. The browser speech service may process audio online. Whisper sends audio through your OpenRouter account. Camera previews stay on this device.</p>`,
     cancel + act('saveprivacy', 'Save settings', 'Check', 'btn primary'),
   );
 }
@@ -1142,7 +1141,8 @@ function help() {
  <h3>Check the evidence</h3><p>Add your résumé and verified experience in My profile. Open a role to check how the description was parsed and correct required or preferred terms.</p>
  <h3>Approve each draft</h3><p>Save the version you reviewed. In Applications, select several approved drafts to prepare local review forms together. Use the employer link to fill in any remaining information and submit yourself.</p>
  ${msg('The sample workspace uses fictional roles and a fictional candidate. Only the personal workspace can store real jobs.')}`,
-    act('scoring', 'Scoring method', 'Calculator') + act('close', 'Done', '', 'btn primary'),
+    act('scoring', 'Scoring method', 'Calculator') +
+      act('chat', 'Ask Roleboard', 'Sparkles', 'btn primary'),
   );
 }
 function closeMenu() {
@@ -1154,7 +1154,7 @@ async function handle(action, id) {
   switch (action) {
     case 'practice':
       dialog.close();
-      pickInterview(j);
+      studio.pick(j);
       home('practice');
       break;
     case 'stage':
@@ -1180,33 +1180,24 @@ async function handle(action, id) {
       session = session.filter((s) => s.j.id !== id);
       await mark(j, stage);
       dialog.close();
-      pickInterview(j);
+      studio.pick(j);
       home('applications');
       break;
     }
-    case 'begin':
-      await beginPractice(false);
+    case 'models':
+      closeMenu();
+      if (studio.active()) {
+        notify('End this interview before changing models.');
+        break;
+      }
+      assistant.settings();
       break;
-    case 'beginAI':
-      await beginPractice(true);
+    case 'chat':
+      studio.pause();
+      assistant.chat();
       break;
-    case 'answer':
-      await respond();
-      break;
-    case 'skipquestion':
-      askNext();
-      break;
-    case 'repeat':
-      readPrompt();
-      break;
-    case 'listen':
-      await listen();
-      break;
-    case 'end':
-      finishPractice();
-      break;
-    case 'notes':
-      download('Practice-notes.txt', practiceState.history.map((m) => m[0] + ' · ' + m[1]).join('\n\n'));
+    case 'assist':
+      useTool(id);
       break;
     case 'nav':
       dialog.close();
@@ -1226,7 +1217,8 @@ async function handle(action, id) {
       home();
       break;
     case 'sample':
-      practiceState = null;
+      studio.reset();
+      assistant.clear();
       sample = true;
       session = [];
       cache.clear();
@@ -1513,8 +1505,112 @@ dialog.addEventListener('cancel', (e) => {
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') closeMenu();
 });
-let practiceState = null,
-  mic = null;
+const studio = createStudio({
+  state,
+  calculate,
+  stageName,
+  esc,
+  select,
+  act,
+  title,
+  blank,
+  pill,
+  jobName,
+});
+const assistant = createAssistant({
+  esc,
+  screen: () => view,
+  runtime: () => runtime,
+  inInterview: studio.active,
+  onChange: () => {
+    chrome();
+    if (view === 'practice' && !studio.active() && !el('saveNotes')) studio.show();
+  },
+});
+function pauseMedia() {
+  studio.pause();
+  assistant.pause();
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) pauseMedia();
+});
+window.addEventListener('pagehide', () => {
+  studio.close();
+  assistant.clear();
+  ai.disconnect();
+});
+window.addEventListener('pageshow', (e) => {
+  if (e.persisted) {
+    el('aiPanel')?.close();
+    render();
+  }
+});
+function tool(task, label, id = '') {
+  return act('assist', label, 'Sparkles', 'btn soft small', task + '|' + id);
+}
+function useTool(ref) {
+  const [task, id] = ref.split('|');
+  const j = job(id);
+  const role = j
+    ? { company: j.company, title: j.title, description: j.description?.slice(0, 10000) }
+    : null;
+  function advise(name, info, data) {
+    assistant.advise({ name, task, info, data });
+  }
+  switch (task) {
+    case 'search':
+      advise(
+        'Related job titles',
+        'Use your selected role families and additional titles to find related searches.',
+        { families: checked('track'), titles: get('keywords') },
+      );
+      break;
+    case 'job': {
+      const r = calculate(j);
+      advise(
+        'Explain this job',
+        'Share the posting, evidence flags and the calculated coverage. Résumé text is excluded.',
+        {
+          ...role,
+          coverage: r.score,
+          criteria: r.rows.map(({ key, kind, hit }) => ({ key, kind, supported: !!hit })),
+        },
+      );
+      break;
+    }
+    case 'resume':
+      advise(
+        'Suggest résumé edits',
+        'Review the posting, master résumé and verified facts before asking for wording suggestions. Check any personal details in the text.',
+        { ...role, resume: profile().resume, verified: profile().facts },
+      );
+      break;
+    case 'application':
+      advise(
+        'Application checklist',
+        'Prepare a checklist from the posting and available employer questions. No answers or contact details are included.',
+        { ...role, questions: session.find((item) => item.j.id === id)?.questions || [] },
+      );
+      break;
+    case 'report': {
+      const jobs = state().jobs,
+        groups = {},
+        stages = {};
+      for (const j of jobs) {
+        const g = calculate(j).group,
+          stage = j.stage || 'new';
+        groups[g] = (groups[g] || 0) + 1;
+        stages[stage] = (stages[stage] || 0) + 1;
+      }
+      advise('Explain report', 'Use only totals grouped by match category and application stage.', {
+        count: jobs.length,
+        groups,
+        stages,
+      });
+      break;
+    }
+  }
+}
 try {
   const saved = (await device('read')) || JSON.parse(localStorage.getItem('rb-v1'));
   if (saved?.profile && Array.isArray(saved.jobs)) {
@@ -1602,326 +1698,4 @@ async function saveLink() {
   dialog.close();
   home('saved');
   notify('Link saved. Add the description to get a score.');
-}
-
-function pickInterview(j) {
-  stopVoice();
-  practiceState?.model?.destroy?.();
-  practiceState = {
-    id: j.id,
-    track: inferTrack(j.title),
-    round: defaultRound(j.stage),
-    history: [],
-    active: false,
-    index: 0,
-    follow: false,
-    complete: false,
-  };
-}
-function stopVoice() {
-  mic?.abort();
-  mic = null;
-  window.speechSynthesis?.cancel();
-}
-function answerCount(history) {
-  const count = history.filter(([who]) => who === 'You').length;
-  return count + ' ' + (count === 1 ? 'answer' : 'answers');
-}
-function practice() {
-  const choices = state()
-    .jobs.filter((j) => j.stage !== 'archived' && !j.linkOnly)
-    .sort((a, b) => Number(!!b.stage) - Number(!!a.stage));
-  const heading = title(
-    'Interview prep',
-    'Practice one question at a time, with feedback tailored to your stage.',
-  );
-  if (!choices.length) {
-    el('main').innerHTML =
-      heading +
-      '<div class="block">' +
-      blank(
-        'Choose a role first',
-        'Find a job or import a posting to build a practice session.',
-        act('import', 'Import job', 'Plus', 'btn primary'),
-        'AudioLines',
-      ) +
-      '</div>';
-    return;
-  }
-  if (!practiceState || !choices.some((j) => j.id === practiceState.id)) pickInterview(choices[0]);
-  const p = practiceState,
-    j = job(p.id);
-  const topic = topics[p.track],
-    s = calculate(j);
-  const focus = s.gaps.slice(0, 3).map((v) => v.key);
-  const plan = {
-    intro:
-      'Choose one project that directly supports the role. Prepare a concise explanation of your contribution.',
-    screen: 'Connect a short introduction to a specific job requirement. Practice a clear impact story.',
-    technical:
-      'Think out loud. State assumptions, compare approaches and propose a test for your solution.',
-    final:
-      'Explain a disagreement or trade-off using the situation, task, your action and the observed result.',
-    offer:
-      'Prepare questions about responsibilities, the written offer, timing and your decision criteria.',
-  };
-  const resources = topic.links
-    .map(
-      ([kind, name, url]) =>
-        `<a href="${url}" class="study" target="_blank" rel="noopener noreferrer"><span class="avatar">${I(kind === 'Video' ? 'Play' : kind === 'Text' ? 'FileText' : 'BookOpen', 17)}</span><span class="flex"><small>${kind}</small><b>${esc(name)}</b></span>${I('Globe', 16)}</a>`,
-    )
-    .join('');
-  const modes = Object.keys(topics).map((k) => [k, k]);
-  const stateText = stageName[j.stage] || 'Considering';
-  const config = `<div class="stack">
- <label>Job${select(
-   'practiceJob',
-   choices.map((k) => [k.id, k.company + ' · ' + k.title]),
-   p.id,
-   'Job for practice',
- )}</label>
- <div class="two"><label>Interview focus${select('practiceStage', Object.entries(rounds), p.round, 'Interview focus')}</label>
- <label>Role family${select('practiceTrack', modes, p.track, 'Role family')}</label></div>
- <div class="between"><small>Tracker · ${esc(stateText)}</small>${act('stage', 'Update stage', 'History', 'linkbtn', j.id)}</div>
- <div class="line"></div><h3>Practice plan</h3><p class="notes">${plan[p.round]}</p>
- ${focus.length && profile().resume ? `<div class="badges"><small>Evidence to check</small>${focus.map((x) => pill(x, 'gold')).join('')}</div>` : ''}
- <div class="actions">${act('begin', 'Start practice', 'Play', 'btn primary') + act('beginAI', 'Use local AI', 'Sparkles', 'btn')}</div>
- <small id="aiHint" role="status">Practice includes adaptive prompts and rule-based feedback. Local AI requires an available on-device language model or the optional desktop service. Your answers stay in this session.</small></div>`;
-  const livePanel = `<div class="stack">
-  <div class="between">${pill(rounds[p.round], 'violet')}<small>${p.complete ? 'Session finished' : 'Question ' + (p.index + 1) + ' of 3'}</small></div>
-  ${jobName(j)}
-  <div class="progressline"><i style="width:${p.complete ? 100 : ((p.index + 1) * 100) / 3}%"></i></div>
-  ${p.history.length ? `<details ${p.complete ? 'open' : ''}><summary>Conversation · ${answerCount(p.history)}</summary>${p.history.map(([k, v]) => `<div class="chat"><b>${esc(k)}</b><p class="notes">${esc(v)}</p></div>`).join('')}</details>` : ''}
-  ${
-    p.complete
-      ? `<div class="line"></div><h3>Practice recap</h3><p>${answerCount(p.history)} · ${p.skipped || 0} skipped. Review your feedback above and try a shorter, more specific example next time.</p>
-   <div class="actions">${act('notes', 'Download notes', 'Download') + act('practice', 'New session', 'RotateCcw', 'btn primary', j.id)}</div>`
-      : `<div class="question" aria-live="polite"><div class="between"><span class="subhead">${p.ai ? 'Local AI interviewer' : 'Guided interviewer'}${p.follow ? ' · Follow-up' : ''}</span>${symbol('repeat', 'Read question aloud', 'AudioLines')}</div>
-   ${p.tip ? `<p class="notes">${esc(p.tip)}</p>` : ''}<h2>${esc(p.question)}</h2></div>
-   <label>Your answer<textarea id="answer" rows="5" maxlength="3500" placeholder="Type your answer, or use on-device voice input."></textarea></label>
-   <div class="between">${act('listen', 'Voice input', 'AudioLines')}${act('answer', 'Get feedback', 'Check', 'btn primary')}</div>
-   <small role="status" id="voiceState">Voice features require browser support. Only local dictation is used.</small>
-   <div class="between">${act('skipquestion', 'Skip question', '', 'linkbtn')}${act('end', 'End session', '', 'linkbtn')}</div>`
-  }
- </div>`;
-  el('main').innerHTML =
-    heading +
-    `<div class="practicegrid"><section class="block pad">${p.active || p.complete ? livePanel : config}</section>
- <section class="block pad stack"><h2>Study resources</h2><p class="notes">${esc(p.track)}</p>
- <div>${resources}</div><details ${p.complete ? 'open' : ''}><summary>Technical review note</summary><p class="notes">${topic.lesson}</p></details>
- <details><summary>Behavioral answer structure</summary><p class="notes">Describe the situation, your task, what you personally did and what changed. If you cannot substantiate a number, give an observable result instead.</p></details></section></div>`;
-  if (el('practiceJob')) {
-    el('practiceJob').onchange = (e) => {
-      pickInterview(job(e.target.value));
-      practice();
-    };
-    el('practiceTrack').onchange = (e) => {
-      p.track = e.target.value;
-      practice();
-    };
-    el('practiceStage').onchange = (e) => {
-      p.round = e.target.value;
-      practice();
-    };
-  }
-}
-async function beginPractice(ai) {
-  const p = practiceState,
-    j = job(p.id);
-  if (ai) {
-    const hint = el('aiHint');
-    try {
-      if (runtime.interview) p.server = true;
-      else {
-        if (!window.LanguageModel) throw Error('This browser does not provide an on-device model.');
-        const available = await window.LanguageModel.availability();
-        if (available === 'downloadable' && !p.downloadOK) {
-          hint.textContent =
-            'Your browser needs to download its on-device model. This can use several GB. ';
-          const button = document.createElement('button');
-          button.type = 'button';
-          button.className = 'linkbtn';
-          button.textContent = 'Download and start';
-          button.onclick = () => {
-            p.downloadOK = true;
-            beginPractice(true);
-          };
-          hint.append(button);
-          return;
-        }
-        if (!['available', 'downloadable', 'downloading'].includes(available))
-          throw Error('No ready on-device model was detected.');
-        hint.textContent = 'Starting the on-device model…';
-        p.model = await window.LanguageModel.create({
-          monitor(m) {
-            m.addEventListener('downloadprogress', (e) => {
-              hint.textContent = 'Loading the on-device model · ' + Math.round(e.loaded * 100) + '%';
-            });
-          },
-        });
-      }
-    } catch (err) {
-      hint.textContent =
-        err.message +
-        ' Choose Start practice for the built-in coach, or run the FastAPI version with Ollama.';
-      return;
-    }
-  }
-  if (p !== practiceState || view !== 'practice') return;
-  p.ai = ai;
-  p.active = true;
-  p.index = 0;
-  p.skipped = 0;
-  p.follow = false;
-  p.history = [];
-  const r = calculate(j);
-  p.questions = script(j, p.track, p.round, (r.gaps[0] || r.rows[0])?.key);
-  p.question = p.questions[0];
-  p.tip = '';
-  practice();
-}
-function askNext() {
-  const p = practiceState;
-  if (!p?.active || p.busy) return;
-  p.skipped++;
-  p.history.push(['Skipped', p.question]);
-  p.tip = '';
-  nextPrompt(p);
-}
-function nextPrompt(p) {
-  stopVoice();
-  p.index++;
-  p.follow = false;
-  if (p.index >= p.questions.length) {
-    finishPractice();
-    return;
-  }
-  p.question = p.questions[p.index];
-  practice();
-}
-function finishPractice() {
-  stopVoice();
-  const p = practiceState;
-  p.model?.destroy?.();
-  p.model = null;
-  p.complete = true;
-  p.active = false;
-  p.busy = false;
-  practice();
-}
-async function respond() {
-  const p = practiceState;
-  if (!p?.active || p.busy) return;
-  const ans = get('answer');
-  if (!ans) return notify('Enter an answer first.');
-  stopVoice();
-  p.busy = true;
-  const btn = el('main').querySelector('[data-act=answer]');
-  btn.disabled = true;
-  el('answer').disabled = true;
-  let [note, follow] = coach(ans, p.round, p.index);
-  if (p.ai) {
-    el('voiceState').textContent = 'Reviewing your answer locally…';
-    try {
-      const prompt = coachPrompt({
-        role: job(p.id).title,
-        round: p.round,
-        question: p.question,
-        answer: ans,
-      });
-      let output;
-      if (p.server) {
-        const r = await fetch('/api/interview', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ prompt }),
-          signal: AbortSignal.timeout(35000),
-        });
-        if (!r.ok) throw Error('No response');
-        output = (await r.json()).reply;
-      } else output = await p.model.prompt(prompt, { signal: AbortSignal.timeout(30000) });
-      const lines = output
-        .split(/\n/)
-        .map((x) => x.trim())
-        .filter(Boolean);
-      if (lines.length < 2) throw Error('Unexpected answer format');
-      note = lines[0].slice(0, 750);
-      follow = lines.at(-1).slice(0, 500);
-    } catch {
-      note = 'Local AI unavailable. Guided feedback · ' + note;
-    }
-  }
-  if (!p.active || p !== practiceState || view !== 'practice') {
-    p.busy = false;
-    return;
-  }
-  p.history.push(['Interviewer', p.question], ['You', ans], ['Feedback', note]);
-  p.tip = note;
-  p.busy = false;
-  if (!p.follow) {
-    p.follow = true;
-    p.question = follow;
-    practice();
-  } else nextPrompt(p);
-}
-function readPrompt() {
-  stopVoice();
-  const speech = window.speechSynthesis;
-  const voice = speech?.getVoices().find((v) => v.localService && /^en/i.test(v.lang));
-  if (!voice) return notify('No local English text-to-speech voice is available.');
-  const line = new SpeechSynthesisUtterance(practiceState.question);
-  line.voice = voice;
-  speech.speak(line);
-}
-async function listen() {
-  if (mic) {
-    mic.stop();
-    return;
-  }
-  const status = el('voiceState'),
-    area = el('answer');
-  const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!Speech || !('processLocally' in Speech.prototype)) {
-    status.textContent = 'On-device voice input unavailable. Please type your answer.';
-    return;
-  }
-  try {
-    if (
-      Speech.available &&
-      (await Speech.available({ langs: ['en-US'], processLocally: true })) !== 'available'
-    ) {
-      status.textContent = 'Install an English speech pack in your browser settings or type an answer.';
-      return;
-    }
-    if (!area.isConnected) return;
-    stopVoice();
-    const rec = new Speech();
-    rec.processLocally = true;
-    rec.lang = 'en-US';
-    rec.continuous = true;
-    rec.interimResults = false;
-    mic = rec;
-    const b = el('main').querySelector('[data-act=listen]');
-    rec.onresult = (e) => {
-      for (let i = e.resultIndex; i < e.results.length; i++)
-        if (e.results[i].isFinal)
-          area.value = (area.value + ' ' + e.results[i][0].transcript).slice(0, 3500).trim();
-    };
-    rec.onerror = () => {
-      status.textContent =
-        'Local speech could not start. Type an answer or check your microphone permission.';
-    };
-    rec.onend = () => {
-      if (mic === rec) mic = null;
-      b.textContent = 'Voice input';
-      if (status.textContent.startsWith('Listening'))
-        status.textContent = 'Review your transcript before getting feedback.';
-    };
-    rec.start();
-    b.textContent = 'Stop listening';
-    status.textContent = 'Listening on this device…';
-  } catch {
-    mic = null;
-    status.textContent = 'Local speech unavailable. Type an answer instead.';
-  }
 }

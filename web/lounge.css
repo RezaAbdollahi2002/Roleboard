@@ -1,0 +1,494 @@
+/* Voice room */
+.studio-grid,
+.meeting,
+.resources {
+  display: grid;
+  gap: 20px;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+}
+.meeting {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.resources {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 14px;
+}
+.joinbox {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.joinbox .personTile {
+  flex: 1;
+  border-radius: 0;
+  min-height: 216px;
+}
+.joinbox .pad {
+  padding: 20px;
+}
+.role-search {
+  max-width: none;
+}
+.role-search input {
+  font-size: 1rem;
+}
+#jobSelect,
+.studio-grid > *,
+.studio-grid .two > *,
+#setup .stack > * {
+  min-width: 0;
+}
+.studio-grid .two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.studio-grid .check {
+  line-height: 1.4;
+}
+.studio-grid .check input {
+  flex: none;
+}
+.personTile {
+  min-height: 0;
+  position: relative;
+  display: grid;
+  place-items: center;
+  border-radius: 17px;
+  isolation: isolate;
+  overflow: hidden;
+  background: linear-gradient(145deg, #212839, #343c55);
+  color: white;
+}
+.meeting .personTile {
+  height: clamp(210px, 36vh, 400px);
+}
+.interviewer {
+  background: radial-gradient(
+    ellipse 75% 120% at 46% 104%,
+    #a79afe 0%,
+    #7864e3 38%,
+    #5745b9 68%,
+    #362977 100%
+  );
+}
+.orbit,
+.orbit:before,
+.orbit:after {
+  position: absolute;
+  border: 1px solid #dbd6ff3d;
+  border-radius: 100%;
+  aspect-ratio: 1;
+  width: 78%;
+  z-index: -1;
+}
+.orbit:before,
+.orbit:after {
+  content: '';
+  width: 131%;
+  left: -15.5%;
+  top: -15.5%;
+}
+.orbit:after {
+  width: 74%;
+  left: 13%;
+  top: 13%;
+  background: #e9e7ff10;
+  box-shadow: 0 0 42px #e4e3ff30;
+}
+.ari {
+  height: 96%;
+  max-width: 100%;
+  position: absolute;
+  bottom: 0;
+}
+.headrig {
+  transform-origin: 160px 185px;
+  animation: breathe 4.9s ease-in-out infinite;
+}
+.blink,
+.look,
+.talking {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.blink {
+  animation: blink 5s linear infinite;
+}
+.talking {
+  display: none;
+}
+[data-phase='speaking'] .talking {
+  display: block;
+  animation: talk 0.32s infinite alternate;
+}
+[data-phase='speaking'] .smile {
+  display: none;
+}
+[data-phase='speaking'] .orbit,
+[data-phase='listening'] .orbit {
+  animation: pulse 1.6s ease-in-out infinite;
+}
+[data-phase='listening'] .headrig {
+  animation: nod 2.5s ease-in-out infinite;
+}
+[data-phase='thinking'] .look {
+  animation: think 1.8s ease-in-out infinite;
+}
+@keyframes breathe {
+  50% {
+    transform: translateY(-3px) rotate(-1.6deg);
+  }
+}
+@keyframes blink {
+  0%,
+  46%,
+  51%,
+  100% {
+    transform: scaleY(1);
+  }
+  48% {
+    transform: scaleY(0.07);
+  }
+}
+@keyframes talk {
+  0% {
+    transform: scale(0.93, 0.14);
+  }
+  34% {
+    transform: scale(0.84, 1.1);
+  }
+  62% {
+    transform: scale(0.96, 0.53);
+  }
+  100% {
+    transform: scale(0.81, 0.98);
+  }
+}
+@keyframes pulse {
+  50% {
+    transform: scale(1.09);
+    border-color: #b6f3ff94;
+  }
+}
+@keyframes nod {
+  0%,
+  100% {
+    transform: rotate(4deg);
+  }
+  50% {
+    transform: translateY(6px) rotate(2deg);
+  }
+}
+@keyframes think {
+  50% {
+    transform: translate(5px, -7px);
+  }
+}
+.tile-label,
+.indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  position: absolute;
+  font-weight: 550;
+  border-radius: 7px;
+  left: 14px;
+  bottom: 13px;
+  background: #10142b9e;
+  font-size: 0.875rem;
+  color: white;
+  padding: 5px 10px;
+}
+.indicator {
+  left: auto;
+  bottom: auto;
+  top: 13px;
+  right: 14px;
+  font-size: 0.8125rem;
+  border-radius: 99px;
+}
+.indicator i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #6df5c3;
+}
+[data-phase='thinking'] .indicator i {
+  background: #ffdf85;
+}
+#selfVideo {
+  object-fit: cover;
+  transform: scaleX(-1);
+  width: 100%;
+  height: 100%;
+  position: absolute;
+  inset: 0;
+}
+#videoOff {
+  border-radius: 100%;
+  background: #ffffff19;
+  color: #d6daea;
+  width: 96px;
+  height: 96px;
+  display: grid;
+  place-items: center;
+}
+.call-controls {
+  padding-block: 12px;
+}
+#micBtn {
+  min-width: 150px;
+}
+#micBtn.recording {
+  background: #c43558;
+  border-color: #c43558;
+}
+.btn.end-call {
+  color: #b22e49;
+  background: #fff4f7;
+  border-color: #f0c7d0;
+}
+#camError:empty,
+#advice:empty,
+#warning:empty,
+#chatStatus:empty {
+  display: none;
+}
+.spoken-question {
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+#caption {
+  max-height: 5.6em;
+  overflow: auto;
+  color: #5846bf;
+}
+.model-label {
+  overflow-wrap: anywhere;
+  font-weight: 550;
+  font-size: 0.92rem;
+  color: var(--purple);
+}
+.transcript {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.transcript b {
+  font-size: 0.9rem;
+  display: block;
+  margin-bottom: 5px;
+}
+/* AI settings and chat */
+#aiPanel {
+  width: min(540px, 95vw);
+}
+#aiPanel .stack {
+  gap: 14px;
+  grid-template-columns: minmax(0, 1fr);
+}
+#aiPanel .tight {
+  gap: 6px;
+}
+#aiPanel .btn {
+  white-space: normal;
+}
+#aiPanel .dialogbody {
+  padding-top: 17px;
+}
+#aiPanel p:empty {
+  display: none;
+}
+.assistant-logo {
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  background: var(--lav);
+  color: var(--purple);
+  width: 34px;
+  height: 34px;
+}
+.connection {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  background: #f3f3fb;
+  border-radius: 11px;
+  padding: 15px;
+}
+.method-picker {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  padding: 4px;
+  border-radius: 11px;
+  background: #f1f2f8;
+}
+.method-picker button {
+  padding: 9px 3px;
+  text-align: center;
+  color: #576177;
+  font-size: 0.92rem;
+  border-radius: 8px;
+  font-weight: 550;
+}
+.method-picker [aria-pressed='true'] {
+  background: white;
+  color: var(--purple);
+  box-shadow: 0 1px 5px #1a164e20;
+}
+#warning,
+#chatStatus {
+  color: #6549ba;
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+.composer {
+  display: grid;
+  gap: 7px;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+.composer .btn {
+  padding-inline: 12px;
+}
+.thread {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-height: min(37dvh, 385px);
+  overflow: auto;
+  min-height: 98px;
+}
+.bubble,
+.payload,
+.suggestion {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  padding: 12px 15px;
+  border-radius: 12px;
+  background: #f3f4f9;
+  line-height: 1.52;
+}
+.payload {
+  font: inherit;
+  font-size: 0.875rem;
+  overflow: auto;
+  max-height: 26vh;
+}
+.bubble {
+  max-width: 92%;
+  align-self: flex-start;
+  border-bottom-left-radius: 2px;
+  font-size: 0.97rem;
+}
+.bubble b {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 0.85rem;
+  color: var(--purple);
+}
+.bubble.mine {
+  color: white;
+  background: #594aca;
+  align-self: flex-end;
+  border-radius: 12px 12px 2px 12px;
+}
+.bubble.mine b {
+  color: #f2efff;
+}
+#aiPanel .voice-setting {
+  padding-top: 13px;
+  border-top: 1px solid var(--line);
+}
+@media (max-width: 1130px) {
+  .studio-grid .two.break {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 850px) {
+  .resources {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .studio-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ask-guide span {
+    display: none;
+  }
+  .joinbox .personTile {
+    min-height: 245px;
+  }
+  .meeting .personTile {
+    height: clamp(154px, 31vw, 270px);
+  }
+  .role-search {
+    min-width: 0;
+  }
+}
+@media (max-width: 580px) {
+  .meeting {
+    gap: 7px;
+  }
+  .tile-label,
+  .indicator {
+    font-size: 0.75rem;
+    padding: 4px 6px;
+    left: 7px;
+    bottom: 7px;
+  }
+  .indicator {
+    left: auto;
+    bottom: auto;
+    top: 6px;
+    right: 6px;
+  }
+  .meeting .ari {
+    bottom: 10px;
+    height: 84%;
+  }
+  #videoOff {
+    width: 60px;
+    height: 60px;
+  }
+  #videoOff svg {
+    width: 32px;
+  }
+  .call-controls {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .call-controls .btn,
+  #micBtn {
+    min-width: 0;
+    white-space: normal;
+    padding: 9px;
+  }
+  #bar .actionset > .iconbtn {
+    display: none;
+  }
+  #aiPanel .dialogbody,
+  #aiPanel .dialoghead {
+    padding: 15px;
+  }
+  .composer .btn {
+    padding: 8px;
+  }
+  #aiPanel .choices {
+    gap: 6px;
+  }
+  #aiPanel .choices button {
+    padding: 8px;
+  }
+}
+@media (max-width: 395px) {
+  #bar .actionset > .gold {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .interviewer * {
+    animation: none !important;
+  }
+}
