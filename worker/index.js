@@ -153,10 +153,11 @@ export default {
         headers: {
           'content-type': mime,
           'referrer-policy': 'no-referrer',
+          'permissions-policy': 'camera=(self), microphone=(self)',
           'x-content-type-options': 'nosniff',
           'cache-control': path.startsWith('/pdf.') ? 'private,max-age=86400' : 'no-cache',
           'content-security-policy':
-            "default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; worker-src 'self' blob:",
+            "default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'; connect-src 'self' https://openrouter.ai; media-src 'self' blob:; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; worker-src 'self' blob:",
         },
       });
     } catch (e) {
