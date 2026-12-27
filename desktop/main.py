@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 ROOT = Path(__file__).resolve().parent.parent
-Provider = Literal["Greenhouse", "Ashby", "Lever"]
+Provider = Literal["Greenhouse", "Ashby", "Lever", "Jobicy"]
 Board = Annotated[str, Query(pattern=r"^[a-zA-Z0-9_-]{1,65}$")]
 JobID = Annotated[str | None, Query(pattern=r"^[a-zA-Z0-9_-]{1,100}$")]
 MAX_BYTES = 10_000_000
@@ -25,6 +25,10 @@ MAX_BYTES = 10_000_000
 
 def endpoint(source: Provider, board: str, job: str | None = None) -> str:
     """Only this list of HTTPS hosts can receive a job lookup."""
+    if source == "Jobicy":
+        if board != "remote" or job:
+            raise HTTPException(400, "Invalid Jobicy feed.")
+        return "https://jobicy.com/api/jobs?count=100&industry=engineering,data-science"
     if source == "Greenhouse":
         path = f"https://boards-api.greenhouse.io/v1/boards/{board}/jobs"
         return path + (f"/{job}?pay_transparency=true&questions=true" if job else "?content=true")
@@ -101,7 +105,7 @@ async def privacy(request: Request, call_next):
     response.headers["Cache-Control"] = "no-store"
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-        "img-src 'self' data:; worker-src 'self' blob:; connect-src 'self' https://openrouter.ai; media-src 'self' blob:; "
+        "img-src 'self' data:; worker-src 'self' blob:; connect-src 'self' https://openrouter.ai https://gmail.googleapis.com https://openlibrary.org https://hn.algolia.com; media-src 'self' blob:; "
         "frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'none'"
     )
     return response
