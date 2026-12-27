@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Roleboard · Desktop review</title>
+    <link rel="stylesheet" href="review.css" />
+    <script type="module" src="review.js"></script>
+  </head>
+  <body>
+    <main>
+      <b>Roleboard &nbsp; / &nbsp; Desktop review</b>
+      <h1>Check destinations and contact details</h1>
+      <p id="hint" role="status">Reading the approved selection…</p>
+      <section id="jobs"></section>
+      <section id="controls" hidden>
+        <p>
+          Only check jobs that allow assisted form filling. The employer page may save information as
+          soon as a field changes. Leave any field blank to skip it.
+        </p>
+        <div class="fields">
+          <label>
+            Full name
+            <input id="full" maxlength="150" />
+          </label>
+          <label>
+            Email
+            <input id="email" type="email" maxlength="254" />
+          </label>
+          <label>
+            First name
+            <input id="first" maxlength="100" />
+          </label>
+          <label>
+            Last name
+            <input id="last" maxlength="100" />
+          </label>
+          <label>
+            Phone
+            <input id="phone" type="tel" maxlength="40" />
+          </label>
+        </div>
+        <p>
+          Chrome will request access to the selected job hosts. Job windows open in parallel. The helper
+          skips existing or ambiguous fields. Review every form, attach your own résumé and submit
+          yourself.
+        </p>
+        <button id="launch">Open selected jobs and fill these fields</button>
+        <button id="stop" hidden>Stop pending work</button>
+      </section>
+      <p id="result" role="status"></p>
+    </main>
+  </body>
+</html>

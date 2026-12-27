@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "Roleboard review",
+  "version": "0.1.0",
+  "description": "Review selected Roleboard jobs and fill confirmed contact fields in visible windows.",
+  "action": { "default_title": "Review selected Roleboard jobs" },
+  "background": { "service_worker": "start.js" },
+  "permissions": ["activeTab", "scripting"],
+  "optional_host_permissions": [
+    "https://jobs.lever.co/*",
+    "https://job-boards.greenhouse.io/*",
+    "https://boards.greenhouse.io/*"
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'"
+  }
+}
